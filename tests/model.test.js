@@ -4,14 +4,13 @@ const path = require("path")
 const assert = require("assert")
 
 const src = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
-const M = new Function(src + "\nreturn { clip, parseStatus, parseCompare, tabRows, tabDrift, tabOk, summary, mark, capturedDate, terminalArgs, shellQuote, emptyStatus, parseMachines, uptimeParts, TABS, MAX_CARDS, MAX_ROWS, MAX_MACHINES }")()
+const M = new Function(src + "\nreturn { clip, parseStatus, parseCompare, cpuName, gpuName, modelName, parseLogo, mark, capturedDate, terminalArgs, shellQuote, emptyStatus, parseMachines, uptimeParts, TABS, MAX_CARDS, MAX_ROWS, MAX_MACHINES }")()
 
 // Garbage in, safe object out
 for (const bad of ["", "nope", "[]", "null", "{\"sections\": 5, \"counts\": \"x\"}"]) {
   const s = M.parseStatus(bad)
   assert.strictEqual(s.configured, false)
   assert.strictEqual(s.drift, 0)
-  assert.deepStrictEqual(M.tabRows(s, "plugins"), [])
 }
 assert.strictEqual(M.parseStatus("nope").error, "unreadable")
 
@@ -42,19 +41,12 @@ assert.strictEqual(s.counts.missing, 0)
 assert.strictEqual(s.counts.different, 0)
 assert.strictEqual(s.drift, 3, "drift is recounted from the rows, not trusted")
 assert.strictEqual(s.sections.evil, undefined)
-const rows = M.tabRows(s, "plugins")
-assert.deepStrictEqual(rows.map(r => r.status), ["missing", "different", "unknown"])
+const rows = s.sections.plugins
+assert.deepStrictEqual(rows.map(r => r.status), ["ok", "different", "missing", "unknown"])
 assert.ok(rows[1].name.length <= 160)
 assert.ok(rows[1].name.startsWith("<img"), "kept as text for a PlainText sink")
 assert.strictEqual(rows[1].detail, "line1 line2 ")
 assert.strictEqual(rows[1].needs, "hey-cli|hey, x")
-assert.strictEqual(M.tabDrift(s, "plugins"), 2)
-assert.strictEqual(M.tabOk(s, "plugins"), 1)
-assert.strictEqual(M.tabDrift(s, "packages"), 1)
-assert.deepStrictEqual(M.summary(s), [
-  { section: "plugins", ok: 1, missing: 1, different: 1, other: 1 },
-  { section: "packages.repo", ok: 0, missing: 0, different: 0, other: 2 }
-])
 assert.strictEqual(M.parseStatus(JSON.stringify({ baseline: { captured: "<script>" } })).captured, "")
 assert.strictEqual(M.capturedDate(""), null)
 assert.ok(M.capturedDate("2026-12-06T19:35:52Z") instanceof Date)
@@ -100,7 +92,7 @@ assert.strictEqual(M.terminalArgs("ssh", "a.b_c"), "ssh a.b_c")
 for (const bad of ["xps; rm -rf ~", "$(id)", "-oProxyCommand=x", "a b", "", undefined, "x".repeat(65)])
   assert.strictEqual(M.terminalArgs("push", bad), "", String(bad))
 assert.strictEqual(M.terminalArgs("importDry"), "import --dry-run")
-assert.strictEqual(M.TABS[1], "machines")
+assert.deepStrictEqual(M.TABS, ["machines", "differences"])
 
 // Machine cards
 assert.deepStrictEqual(M.parseMachines("junk").machines, [])
@@ -120,7 +112,8 @@ const cards = M.parseMachines(JSON.stringify({
 assert.strictEqual(cards.machines.length, 3)
 assert.strictEqual(cards.othersDrift, 1)
 const desk = cards.machines[0]
-assert.ok(desk.model.length <= 80)
+assert.ok(desk.model.length <= 60)
+assert.strictEqual(desk.gpu, "RX 9070 + <b>", "kept as text for a PlainText sink")
 assert.strictEqual(desk.memoryGib, 32)
 assert.strictEqual(desk.diskFreeGib, 500)
 assert.strictEqual(desk.lastSeen, "", "Tailscale's year-1 'never' is not a date")
@@ -142,5 +135,32 @@ for (let i = 0; i < 100; i++) lots.machines.push({ name: "m" + i, facts: {} })
 assert.strictEqual(M.parseMachines(JSON.stringify(lots)).machines.length, M.MAX_CARDS)
 assert.strictEqual(M.parseMachines(JSON.stringify(lots)).hidden, 100 - M.MAX_CARDS)
 assert.deepStrictEqual(M.uptimeParts(197473), { days: 2, hours: 6, minutes: 51 })
+
+// Hardware names are shortened to what a person would say
+assert.strictEqual(M.cpuName("Intel(R) Core(TM) Ultra X7 358H"), "Intel Core Ultra X7 358H")
+assert.strictEqual(M.cpuName("AMD Ryzen 7 5700X 8-Core Processor"), "AMD Ryzen 7 5700X")
+assert.strictEqual(M.cpuName("Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz"), "Intel Core i7-8665U")
+assert.strictEqual(M.cpuName("AMD Ryzen 7 7840U w/ Radeon 780M Graphics"), "AMD Ryzen 7 7840U")
+assert.strictEqual(M.gpuName("Intel Corporation Panther Lake [Arc B390]"), "Intel Arc B390")
+assert.strictEqual(M.gpuName("Advanced Micro Devices, Inc. [AMD/ATI] Navi 44 [Radeon RX 9050 / 9060 XT]"), "AMD Radeon RX 9050 / 9060 XT")
+assert.strictEqual(M.gpuName("Advanced Micro Devices, Inc. [AMD/ATI] Device 7590"), "AMD Device 7590")
+assert.strictEqual(M.gpuName("NVIDIA Corporation AD104 [GeForce RTX 4070]"), "NVIDIA GeForce RTX 4070")
+assert.strictEqual(M.gpuName("Intel Corporation WhiskeyLake-U GT2 [UHD Graphics 620]"), "Intel UHD Graphics 620")
+assert.strictEqual(M.modelName("Dell Inc. XPS 14 DA14260"), "Dell XPS 14 DA14260")
+assert.strictEqual(M.modelName("ASUS System Product Name"), "ASUS")
+assert.strictEqual(M.modelName("ASUSTeK COMPUTER INC. ROG STRIX B550-F"), "ASUSTeK ROG STRIX B550-F")
+assert.ok(M.cpuName("x".repeat(999)).length <= 60)
+const rich = M.parseMachines(JSON.stringify({ machines: [{ name: "a", facts: {
+  threads: 16, packages: 1073, display: "2880x1800 @ 120 Hz", palette: ["#ff0000", "red", "#00ff00", 5] } },
+  { name: "b", facts: { threads: "16", display: "<b>", palette: "x" } }] })).machines
+assert.deepStrictEqual([rich[0].threads, rich[0].packages, rich[0].display, rich[0].palette], [16, 1073, "2880x1800 @ 120 Hz", ["#ff0000", "#00ff00"]])
+assert.deepStrictEqual([rich[1].threads, rich[1].display, rich[1].palette], [-1, "", []])
+
+// The logo: block art becomes bounded runs of filled cells
+assert.deepStrictEqual(M.parseLogo("██  █\n  ██\n\n"), { cols: 5, rows: 2, runs: [{ x: 0, y: 0, w: 2 }, { x: 4, y: 0, w: 1 }, { x: 2, y: 1, w: 2 }] })
+assert.deepStrictEqual(M.parseLogo(""), { cols: 0, rows: 0, runs: [] })
+assert.deepStrictEqual(M.parseLogo(undefined).runs, [])
+const big = M.parseLogo(("█".repeat(500) + "\n").repeat(500))
+assert.ok(big.rows <= 64 && big.cols <= 128)
 
 console.log("model tests passed")

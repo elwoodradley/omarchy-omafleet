@@ -125,20 +125,21 @@ is the default. The target needs `sshd` running
 
 ## Bar widget
 
-- A dot on the icon: urgent colour when this machine has drifted, accent
-  colour when only another machine has.
-- Tabs: **Overview**, **Machines**, **Plugins**, **Packages**, **Dotfiles**,
-  **System**, **Browser**, **Fleet** (the compare table). Tab cycles them.
-- **Machines** shows a card per machine in that machine's own theme colours:
-  model, CPU, GPU, memory, disk, Omarchy version, kernel, theme, uptime,
-  battery and its health, Tailscale address, last seen, drift, last sync and
-  who pushed it, pending updates and failed units. Buttons: **Pull from
-  baseline**, **Dry run**, **SSH in**, **Make this the baseline**; each opens
-  a floating terminal.
-- Other machines' cards show their last report. By default the widget never
-  uses the network, so those reports are as fresh as your last `omafleet`
-  command. Turn on "Fetch the fleet repo in the background" in the widget's
-  settings to have it pull your fleet repo on each check.
+A dot on the icon means this machine differs from the baseline (urgent color)
+or that another machine does (accent color). Click for the panel:
+
+- **Machines:** one spec sheet per machine, drawn in that machine's own theme
+  colors with the Omarchy mark: host, CPU, GPU, display, memory, disk, battery,
+  Omarchy version, kernel, packages, theme, uptime and Tailscale address, plus
+  where it stands against the baseline. Buttons: Pull baseline, Dry run, SSH
+  in, Make baseline.
+- **Differences:** only the items that do not match everywhere, one column per
+  machine.
+
+Tab switches between them, `r` refreshes, `i` starts an import. Every button
+opens a terminal, so you see the plan, each diff and any sudo prompt before
+something changes. The mark is read from `/usr/share/omarchy/icon.txt`; the
+plugin does not ship a copy.
 
 ## What a baseline captures
 

@@ -8,14 +8,7 @@ var MAX_ROWS = 400
 var MAX_MACHINES = 6
 var STATUSES = ["ok", "missing", "different", "blocked", "held", "na", "skipped", "unknown"]
 var REASONS = ["no-machine", "no-repo", "no-baseline"]
-var TABS = ["overview", "machines", "plugins", "packages", "dotfiles", "system", "browser", "fleet"]
-var TAB_SECTIONS = {
-  plugins: ["plugins"],
-  packages: ["packages.repo", "packages.aur"],
-  dotfiles: ["dotfiles"],
-  system: ["system", "services"],
-  browser: ["browser"]
-}
+var TABS = ["machines", "differences"]
 var SECTIONS = ["omarchy", "plugins", "packages.repo", "packages.aur", "dotfiles", "system", "services", "browser"]
 var MARKS = { ok: "✓", missing: "✗", different: "≠", blocked: "!", held: "…", na: "–", skipped: "–", unknown: "?" }
 var DRIFT = ["missing", "different", "blocked"]
@@ -136,56 +129,6 @@ function parseCompare(text) {
   return out
 }
 
-function tabDrift(status, tab) {
-  var secs = TAB_SECTIONS[tab] || []
-  var n = 0
-  for (var i = 0; i < secs.length; i++) {
-    var rows = status.sections[secs[i]] || []
-    for (var j = 0; j < rows.length; j++) if (DRIFT.indexOf(rows[j].status) >= 0) n++
-  }
-  return n
-}
-
-// Rows for one tab: everything that is not simply in sync, drift first.
-function tabRows(status, tab) {
-  var secs = tab === "overview" ? ["omarchy"] : (TAB_SECTIONS[tab] || [])
-  var order = { missing: 0, different: 1, blocked: 2, held: 3, na: 4, skipped: 4, unknown: 5 }
-  var out = []
-  for (var i = 0; i < secs.length; i++) {
-    var rows = status.sections[secs[i]] || []
-    for (var j = 0; j < rows.length; j++) if (rows[j].status !== "ok") out.push(rows[j])
-  }
-  out.sort(function(a, b) { return order[a.status] - order[b.status] })
-  return out.slice(0, MAX_ROWS)
-}
-
-function tabOk(status, tab) {
-  var secs = TAB_SECTIONS[tab] || []
-  var n = 0
-  for (var i = 0; i < secs.length; i++) {
-    var rows = status.sections[secs[i]] || []
-    for (var j = 0; j < rows.length; j++) if (rows[j].status === "ok") n++
-  }
-  return n
-}
-
-// One line per section for the overview.
-function summary(status) {
-  var out = []
-  for (var i = 0; i < SECTIONS.length; i++) {
-    var rows = status.sections[SECTIONS[i]] || []
-    if (rows.length === 0) continue
-    var line = { section: SECTIONS[i], ok: 0, missing: 0, different: 0, other: 0 }
-    for (var j = 0; j < rows.length; j++) {
-      var st = rows[j].status
-      if (st === "ok" || st === "missing" || st === "different") line[st]++
-      else line.other++
-    }
-    out.push(line)
-  }
-  return out
-}
-
 function mark(status) {
   return MARKS[statusOf(status)]
 }
@@ -249,8 +192,11 @@ function parseMachines(text) {
       hasBaseline: d !== null,
       missing: d ? count(d.missing) : 0, different: d ? count(d.different) : 0, blocked: d ? count(d.blocked) : 0,
       syncWhen: isoTime(ls.when), syncBy: machineName(ls.by, 64),
-      model: clip(f.model, 80), cpu: clip(f.cpu, 80),
-      gpu: Array.isArray(f.gpu) ? clip(f.gpu.slice(0, 4).join(", "), 160) : "",
+      host: clip(f.hostname, 64), model: modelName(f.model), cpu: cpuName(f.cpu),
+      gpu: Array.isArray(f.gpu) ? f.gpu.slice(0, 4).map(gpuName).filter(function(g) { return g !== "" }).join(" + ") : "",
+      threads: num(f.threads, 4096), packages: num(f.packages, 1e6),
+      display: /^\d{3,5}x\d{3,5} @ \d{1,4} Hz$/.test(String(f.display || "")) ? String(f.display) : "",
+      palette: (Array.isArray(f.palette) ? f.palette.slice(0, 8) : []).map(color).filter(function(c) { return c !== "" }),
       memoryGib: num(f.memory_kib, 1e12) >= 0 ? f.memory_kib / 1048576 : -1,
       diskTotalGib: num(f.disk_total, 1e18) >= 0 ? f.disk_total / 1073741824 : -1,
       diskFreeGib: num(f.disk_free, 1e18) >= 0 ? f.disk_free / 1073741824 : -1,
@@ -264,6 +210,58 @@ function parseMachines(text) {
     if (!card.self && card.drift > 0) out.othersDrift++
     out.machines.push(card)
   }
+  return out
+}
+
+// Hardware names as the kernel and lspci report them are long and full of
+// legal decoration; these keep the part a person would say out loud.
+function tidy(text, max) {
+  return clip(String(text === undefined || text === null ? "" : text).replace(/\s+/g, " ").replace(/^[\s,]+|[\s,]+$/g, ""), max)
+}
+
+// "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz" -> "Intel Core i7-8665U"
+function cpuName(raw) {
+  return tidy(clip(raw, 200).replace(/\((R|TM|C)\)/gi, "").replace(/\s@\s.*$/, "").replace(/\s+\d+-Core Processor\s*$/i, "")
+    .replace(/\s+(CPU|Processor)\b/gi, "").replace(/\s+w(ith|\/)\s+Radeon.*$/i, ""), 60)
+}
+
+// "Advanced Micro Devices, Inc. [AMD/ATI] Navi 44 [Radeon RX 9060 XT]" -> "AMD Radeon RX 9060 XT"
+function gpuName(raw) {
+  var s = clip(raw, 200)
+  var vendor = /nvidia/i.test(s) ? "NVIDIA" : /advanced micro devices|\bAMD\b|\bATI\b/i.test(s) ? "AMD" : /\bintel\b/i.test(s) ? "Intel" : ""
+  var marketed = s.match(/\[([^\[\]]+)\]\s*$/)
+  var name = tidy(marketed ? marketed[1]
+    : s.replace(/^(Intel Corporation|NVIDIA Corporation|Advanced Micro Devices, Inc\.(\s*\[AMD\/ATI\])?)/i, ""), 80)
+  if (name !== "" && vendor !== "" && name.toLowerCase().indexOf(vendor.toLowerCase()) !== 0) name = vendor + " " + name
+  return clip(name, 60)
+}
+
+// "Dell Inc. XPS 14 DA14260" -> "Dell XPS 14 DA14260"
+function modelName(raw) {
+  return tidy(clip(raw, 200).replace(/,?\s*\b(Inc\.?|Corporation|Corp\.?|Co\.,?\s*Ltd\.?|COMPUTER INC\.?)(?=\s|$)/gi, "")
+    .replace(/System Product Name|System manufacturer|To Be Filled By O\.E\.M\.|Default string/gi, ""), 60)
+}
+
+// The Omarchy mark ships as block-character art. Turn it into runs of filled
+// cells so it can be drawn crisply in any color: { cols, rows, runs: [{x, y, w}] }.
+function parseLogo(text) {
+  var out = { cols: 0, rows: 0, runs: [] }
+  var lines = String(text || "").split("\n").slice(0, 64)
+  while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop()
+  for (var y = 0; y < lines.length; y++) {
+    var chars = Array.from(lines[y]).slice(0, 128)
+    var start = -1
+    for (var x = 0; x <= chars.length; x++) {
+      var filled = x < chars.length && chars[x] !== " " && chars[x] !== "\t" && chars[x] !== "\r"
+      if (filled && start < 0) start = x
+      if (!filled && start >= 0) {
+        out.runs.push({ x: start, y: y, w: x - start })
+        out.cols = Math.max(out.cols, x)
+        start = -1
+      }
+    }
+  }
+  out.rows = out.runs.length > 0 ? lines.length : 0
   return out
 }
 

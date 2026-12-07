@@ -26,6 +26,15 @@ Panel {
   // Off by default: the only background network use, and only to the user's own fleet repo.
   readonly property bool fetchFleet: setting("fetchFleet", false) === true
 
+  // The Omarchy mark, read from where Omarchy ships it, for the machine cards.
+  FileView {
+    id: logoFile
+    path: "/usr/share/omarchy/icon.txt"
+    printErrors: false
+    blockLoading: true
+  }
+  readonly property var logo: Model.parseLogo(String(logoFile.text() || "").substring(0, 16384))
+
   property var status: Model.emptyStatus()
   property var fleet: Model.emptyFleet()
   property var machines: Model.emptyMachines()
@@ -150,8 +159,8 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: detail
-    contentWidth: fittedContentWidth(Style.space(660))
-    contentHeight: fittedContentHeight(detail.implicitHeight, Style.space(700))
+    contentWidth: fittedContentWidth(Style.space(640))
+    contentHeight: fittedContentHeight(detail.implicitHeight, Style.space(820))
 
     Detail {
       id: detail
@@ -161,6 +170,7 @@ Panel {
       status: root.status
       fleet: root.fleet
       machines: root.machines
+      logo: root.logo
       loading: root.loading
 
       onCloseRequested: root.close()
