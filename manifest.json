@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.elwoodradley.omafleet",
+  "name": "omafleet",
+  "version": "0.2.0",
+  "author": "elwoodradley",
+  "license": "MIT",
+  "description": "Keep every Omarchy machine you own matched to one baseline: plugins, packages, dotfiles, system files, services and browser settings. Add-only by default, with a reviewed plan, backups and rollback.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "omafleet",
+    "description": "Shows a dot when this machine, or another one in your fleet, has drifted from the baseline; click for what differs, a card per machine, and a fleet-wide comparison.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "refreshMinutes": 30,
+      "fetchFleet": false
+    },
+    "schema": [
+      {
+        "key": "refreshMinutes",
+        "type": "integer",
+        "label": "Minutes between local drift checks",
+        "description": "The check compares the baseline already on this machine with what is installed. It never uses the network.",
+        "min": 5,
+        "max": 240,
+        "step": 5,
+        "defaultValue": 30
+      },
+      {
+        "key": "fetchFleet",
+        "type": "boolean",
+        "label": "Fetch the fleet repo in the background",
+        "description": "Off: other machines' cards and the second badge show what was last pulled. On: each check also contacts your private fleet repo over git to pull their latest reports.",
+        "defaultValue": false
+      }
+    ]
+  }
+}
