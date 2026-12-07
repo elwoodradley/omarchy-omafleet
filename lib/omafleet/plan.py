@@ -118,6 +118,9 @@ def build(baseline, local, machine):
         status, detail, actionable = (gate[0], gate[1], False) if gate else _state(item, local, machine)
         r = {"key": item["key"], "section": item["section"], "name": item["name"],
              "status": status, "detail": detail, "actionable": actionable, "item": item}
+        # Matching the baseline's theme and font is part of a plain import.
+        if item["kind"] in ("omarchy.theme", "omarchy.font") and status == "different":
+            r["default"] = True
         if item["kind"] == "plugin" and status in ("ok", "missing", "different"):
             r["requires_missing"] = missing_requires(item, local)
         results.append(r)

@@ -31,27 +31,45 @@ Requirements, all shipped with Omarchy: `python3` (standard library only),
 On the machine the others should match:
 
 ```bash
-$EDITOR ~/.local/share/omafleet/repo/fleet.toml   # choose dotfiles, /etc files, services
-omafleet baseline                                 # capture, commit, push
+omafleet baseline       # capture, commit, push; no questions
 ```
-
-The first baseline lists this machine's explicitly installed packages so you
-can untick the ones that should stay here only. Later baselines ask only about
-packages installed since; `omafleet baseline --review-packages` asks again
-about all of them.
 
 On every other machine:
 
 ```bash
 omafleet init <private-git-url>
-omafleet import --dry-run     # plan only
-omafleet import               # review, tick, apply
+omafleet import         # a short summary, then Apply / Let me choose / Cancel
 ```
+
+### What is shared by default
+
+- **Apps:** the packages you installed yourself. Drivers, kernels, firmware,
+  microcode, the bootloader, the base system and everything Omarchy installs
+  itself never travel: each machine already has what its own hardware needs.
+- **Plugins**, by git URL.
+- **Theme and font.** A custom theme travels too: by its git URL, or as files
+  when it only exists on the baseline machine.
+- **The usual config:** `.bashrc`, starship, terminal configs, Hyprland
+  keybindings, look-and-feel and input (touchpad, gestures, keyboard), btop
+  and lazygit. Monitor layout stays on the machine it describes.
+
+`omafleet import` adds what is missing and sets the theme and font. Config
+files that already exist with different content get one question: replace all
+(backups kept), show each diff, or keep this machine's.
+
+### Advanced
+
+Everything else is opt-in through `~/.local/share/omafleet/repo/fleet.toml` on
+the baseline machine: extra dotfiles (for example the bar layout,
+`~/.config/omarchy/shell.json`), `/etc` files, services, browser policies,
+per-machine tags and rules, and `include_hardware`. `omafleet baseline
+--review-packages` lets you tick packages one by one, and `omafleet import
+--choose` does the same for every item on import.
 
 | Command | What it does |
 |---|---|
 | `omafleet baseline` | Capture this machine, commit and push to the fleet repo |
-| `omafleet import` | Plan, review and apply what is missing. `--dry-run` changes nothing; `--from file.tar.gz` uses an offline bundle |
+| `omafleet import` | Summarise and apply what is missing. `--dry-run` changes nothing; `--choose` ticks item by item; `--from file.tar.gz` uses an offline bundle |
 | `omafleet compare` | Read-only table of every machine against the baseline (`--all` for matching rows too) |
 | `omafleet status` | How this machine differs, from the copy already on disk (no network) |
 | `omafleet checkin` | Report this machine's state to the fleet without changing it |
@@ -122,13 +140,13 @@ is the default. The target needs `sshd` running
 
 | Section | Contents | How import applies it |
 |---|---|---|
-| Omarchy | Version, theme, font | Reported; theme and font only if ticked |
+| Omarchy | Version, theme (and a custom theme's files), font | Version is reported; theme and font are set |
 | Plugins | Third-party id, git URL, enabled state, bar section. Built-ins: enabled state only | `omarchy plugin add <url>` for missing ones, so Omarchy's own warning is always shown |
-| Packages | Explicitly installed repo packages minus Omarchy's defaults, and AUR packages | `sudo pacman -S --needed` / `yay -S --needed` for the missing set |
-| Dotfiles | The files and folders listed in `fleet.toml` | Copied if missing; shown as a diff if different |
-| System | The `/etc` files listed in `fleet.toml` | Diff, one confirmation per file, then `sudo install` |
-| Services | Enabled state of the listed system and user units | `systemctl enable --now` |
-| Browser | Firefox `policies.json` and the default profile's `user.js`, LibreWolf `librewolf.overrides.cfg`, named Chromium/Brave managed policy files | As files above; policies need sudo |
+| Packages | Explicitly installed repo and AUR packages, minus Omarchy's own and hardware packages | `sudo pacman -S --needed` / `yay -S --needed` for the missing set |
+| Dotfiles | The usual config, plus anything listed in `fleet.toml` | Copied if missing; one question if different |
+| System (opt-in) | The `/etc` files listed in `fleet.toml` | Diff, one confirmation per file, then `sudo install` |
+| Services (opt-in) | Enabled state of the listed system and user units | `systemctl enable --now` |
+| Browser (opt-in) | Firefox `policies.json` and the default profile's `user.js`, LibreWolf `librewolf.overrides.cfg`, named Chromium/Brave managed policy files | As files above; policies need sudo |
 
 Browser sync is settings and extension lists only. Extensions travel as IDs
 inside the policy file and are installed by the browser itself. History,
@@ -162,8 +180,8 @@ give it a rule of its own.
 
 ## Safety
 
-- Import only adds by default. Missing items are ticked, different ones are
-  not, and nothing is ever removed.
+- Import only adds by default, and nothing is ever removed. Anything that
+  would overwrite a file is asked about first.
 - Every file it overwrites is first copied to
   `~/.local/share/omafleet/backups/<timestamp>/`, with a journal that
   `omafleet rollback` replays. Packages, plugins and services are not undone

@@ -36,6 +36,8 @@ class FakeLocal(capture.Local):
     def explicit_aur(self): return set(self.kw.get("aur", []))
     def in_repos(self): return set(self.kw.get("in_repos", ["git", "htop", "hey-cli"]))
     def default_pkgs(self): return set(self.kw.get("defaults", []))
+    def kernel_pkgs(self): return set(self.kw.get("kernels", []))
+    def theme_dir(self): return None
     def has_command(self, name): return name in self.kw.get("commands", [])
     def service_state(self, unit, scope): return self.kw.get("services", {}).get((unit, scope), "absent")
     def firefox_profile(self): return self.kw.get("profile")
@@ -131,6 +133,21 @@ class Planning(unittest.TestCase):
         self.assertEqual(r[0]["requires_missing"], ["hey-cli|hey"])
         self.assertEqual(r[3]["requires_missing"], [])
 
+    def test_theme_and_font_are_part_of_a_plain_import(self):
+        r = self.plan([item("omarchy", "theme", "omarchy.theme", value="Chromancer"), item("omarchy", "font", "omarchy.font", value="JetBrainsMono Nerd Font"),
+                       item("plugins", "omarchy.weather", "plugin", first_party=True, enabled=True)],
+                      FakeLocal(plugins={"omarchy.weather": {"enabled": False, "first_party": True, "url": None, "section": ""}}))
+        self.assertTrue(r[0].get("default"))
+        self.assertFalse(r[1].get("default"), "font already matches")
+        self.assertFalse(r[2].get("default"), "a plugin switched off here on purpose is not flipped by default")
+
+    def test_hardware_packages(self):
+        for n in ("mesa", "vulkan-radeon", "lib32-vulkan-intel", "nvidia-open-dkms", "amd-ucode", "intel-ucode", "linux", "linux-lts-headers",
+                  "linux-firmware-qcom", "sof-firmware", "xf86-video-amdgpu", "rocm-smi-lib", "limine", "lact"):
+            self.assertTrue(util.is_hardware(n), n)
+        for n in ("firefox", "steam", "linuxqq", "mesa-demos-extra", "nvtop", "obsidian", "vulkan-tools", "git", "limedb"):
+            self.assertFalse(util.is_hardware(n), n)
+
     def test_services(self):
         base = [item("services", "sshd.service", "service", unit="sshd.service", scope="system", state="enabled"),
                 item("services", "cups.service", "service", unit="cups.service", scope="system", state="enabled"),
@@ -164,11 +181,13 @@ class RoundTrip(unittest.TestCase):
         (HOME / ".leak").write_text("key=ghp_" + "b" * 36 + "\n")
         (HOME / ".librewolf").mkdir()
         (HOME / ".librewolf/librewolf.overrides.cfg").write_text('defaultPref("webgl.disabled", false);\n')
-        fleet = {"dotfiles": {"paths": ["~/.bashrc", "~/.config/starship.toml", "~/.config/omarchy/shell.json",
+        fleet = {"dotfiles": {"paths": ["~/.config/omarchy/shell.json",
                                         "~/.ssh/config", "~/.leak", "/etc/passwd", "~/nope"]},
+                 "browser": {"librewolf_overrides": True},
                  "packages": {"ignore": ["htop"]},
                  "rules": {"packages.repo:git": {"only": ["desktop"]}}}
-        local = FakeLocal(repo=["git", "htop", "base"], aur=["yay-thing"], defaults=["base"])
+        local = FakeLocal(repo=["git", "htop", "base", "vulkan-radeon", "linux-zen-headers", "amd-ucode"],
+                          aur=["yay-thing", "nvidia-470xx-dkms", "linux-ptl"], defaults=["base"], kernels=["linux-ptl"])
         manifest, files, notes = capture.build_baseline(local, desk, fleet)
         keys = {i["key"]: i for i in manifest["items"]}
         self.assertIn("dotfiles:~/.bashrc", keys)
@@ -181,7 +200,14 @@ class RoundTrip(unittest.TestCase):
         self.assertNotIn("packages.repo:base", keys)
         self.assertIn("packages.aur:yay-thing", keys)
         self.assertNotIn(b"DESK", files["files/home/.config/omarchy/shell.json"])
-        self.assertEqual(len(notes), 4)
+        for hw in ("packages.repo:vulkan-radeon", "packages.repo:linux-zen-headers", "packages.repo:amd-ucode", "packages.aur:nvidia-470xx-dkms", "packages.aur:linux-ptl"):
+            self.assertNotIn(hw, keys)
+        self.assertIn("dotfiles:~/.config/starship.toml", keys, "the usual config is shared without being listed")
+        self.assertEqual(len(notes), 5)
+        with_hw, _, _ = capture.build_baseline(local, desk, {"packages": {"include_hardware": True}, "dotfiles": {"defaults": False}})
+        hw_keys = [i["key"] for i in with_hw["items"]]
+        self.assertIn("packages.repo:vulkan-radeon", hw_keys)
+        self.assertNotIn("dotfiles:~/.bashrc", hw_keys)
 
         src = Path(TMP) / "src"
         for store, data in files.items():
@@ -203,6 +229,8 @@ class RoundTrip(unittest.TestCase):
         self.assertEqual(st["dotfiles:~/.config/starship.toml"], "different")
         self.assertEqual(st["dotfiles:~/.config/omarchy/shell.json"], "different")
         self.assertEqual(st["packages.repo:git"], "na")
+        theme = next(r for r in results if r["key"] == "omarchy:theme")
+        self.assertFalse(theme.get("default"), "same theme, nothing to do")
 
         todo = [r for r in results if r["item"]["kind"] == "file" and r["status"] in ("missing", "different")]
         out = io.StringIO()

@@ -151,19 +151,19 @@ def review_packages(local, fleet, src, old, review_all, yes):
     hidden = local.default_pkgs() | {x for x in listed if isinstance(x, str)}
     known = ignored | {i.get("name") for i in (old or {}).get("items", [])
                        if isinstance(i, dict) and str(i.get("section", "")).startswith("packages.")}
-    fresh = 0
+    if not review_all:
+        return ignored
+    share_hw = bool((fleet.get("packages") or {}).get("include_hardware", False))
     for title, names in (("Packages", local.explicit_repo() - hidden), ("AUR packages", local.explicit_aur() - hidden)):
-        ask = sorted(n for n in names if util.PKG_RE.match(n) and (review_all or n not in known))
+        ask = sorted(n for n in names if util.PKG_RE.match(n)
+                     and (share_hw or not (util.is_hardware(n) or n in local.kernel_pkgs())))
         if not ask:
             continue
         if yes or not interactive() or not util.have("gum"):
-            fresh += len([n for n in ask if n not in known])
-            continue
+            raise Fail("--review-packages needs a terminal with gum")
         header = f"{title} for the baseline: untick what should stay on this machine only. Space ticks, enter continues."
         picked = set(gum_choose(header, ask, [n for n in ask if n not in ignored]))
         ignored = (ignored - picked) | (set(ask) - picked)
-    if fresh:
-        say(f"{fresh} new package(s) added to the baseline without review; choose with: omafleet baseline --review-packages")
     if ignored or f.exists():
         f.write_text("".join(n + "\n" for n in sorted(ignored)))
     return ignored
@@ -234,15 +234,82 @@ def gum_choose(header, options, preselected):
     return [line for line in p.stdout.splitlines() if line]
 
 
-def choose(results, yes):
+def pick_one(question, options):
+    """One choice from a short list; returns its index."""
+    if util.have("gum"):
+        got = gum_choose_one(question, options)
+        return options.index(got) if got in options else len(options) - 1
+    say(question)
+    for i, o in enumerate(options, 1):
+        say(f"  {i}. {o}")
+    try:
+        ans = input("> ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return len(options) - 1
+    return int(ans) - 1 if ans.isdigit() and 1 <= int(ans) <= len(options) else len(options) - 1
+
+
+def gum_choose_one(header, options):
+    import subprocess
+    try:
+        p = subprocess.run(["gum", "choose", "--header", header, "--"] + options, stdout=subprocess.PIPE, text=True, env=util._env())
+    except KeyboardInterrupt:
+        return ""
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+def is_default(r):
+    """What a plain import does without being asked item by item: add what is missing, match theme and font."""
+    return (r["status"] == "missing" or r.get("default")) and not r["item"].get("sudo")
+
+
+def choose(results, yes, tick=False):
     todo = [r for r in results if r["actionable"] and r["status"] in ("missing", "different")]
     if yes:
-        skipped = [r for r in todo if r["status"] != "missing" or r["item"].get("sudo")]
+        skipped = [r for r in todo if not is_default(r)]
         if skipped:
-            say(f"\n--yes applies missing items only; {len(skipped)} different or system item(s) left for a reviewed import.")
-        return [r for r in todo if r["status"] == "missing" and not r["item"].get("sudo")]
+            say(f"\n--yes adds what is missing and matches theme and font; {len(skipped)} other item(s) left for a reviewed import.")
+        return [r for r in todo if is_default(r)]
     if not interactive():
         raise Fail("import needs a terminal to review the plan; use --dry-run to only look, or --yes for missing items")
+    if not todo:
+        return []
+    if not tick:
+        auto = [r for r in todo if is_default(r)]
+        differ = [r for r in todo if r["item"]["kind"] == "file" and r["status"] == "different" and not r["item"].get("sudo")]
+        system = [r for r in todo if r["item"].get("sudo")]
+        other = [r for r in todo if r not in auto and r not in differ and r not in system]
+        say(paint("\nThis import will", "bold"))
+        for section in util.SECTIONS:
+            rs = [r for r in auto if r["section"] == section]
+            if not rs:
+                continue
+            names = ", ".join(clean(r["item"].get("value") or r["name"], 28) for r in rs[:5]) + (f" and {len(rs) - 5} more" if len(rs) > 5 else "")
+            verb = "set" if section == "omarchy" and all(r.get("default") for r in rs) else "add"
+            say(f"  {verb} {len(rs)} in {TITLES[section]}: {names}")
+        if differ:
+            say(f"  ask about {len(differ)} config file(s) that already exist here with different content")
+        if system:
+            say(f"  ask about {len(system)} system file(s), one at a time, with sudo")
+        if other:
+            say(paint(f"  leave {len(other)} other difference(s) alone (plugins or services switched differently here)", "dim"))
+        answer = pick_one("Go ahead?", ["Apply", "Let me choose item by item", "Cancel"])
+        if answer == 2:
+            raise Fail("cancelled; nothing was changed")
+        if answer == 0:
+            picked = auto + system
+            if differ:
+                say(paint(f"\n{len(differ)} config file(s) differ here:", "bold"))
+                for r in differ[:20]:
+                    say(f"  {clean(r['name'], 90)}")
+                how = pick_one("Replace them with the baseline's? A backup of each is kept.",
+                               ["Replace all", "Show me each one", "Keep mine"])
+                if how == 0:
+                    for r in differ:
+                        r["confirmed"] = True
+                if how in (0, 1):
+                    picked += differ
+            return picked
     picked = []
     for section in util.SECTIONS:
         rs = [r for r in todo if r["section"] == section]
@@ -255,7 +322,7 @@ def choose(results, yes):
                 while label in labels:
                     label += " "
                 labels[label] = r
-            pre = [l for l, r in labels.items() if r["status"] == "missing"]
+            pre = [l for l, r in labels.items() if is_default(r)]
             header = f"{TITLES[section]}: space ticks, enter continues. Missing is ticked; different is not."
             picked += [labels[l] for l in gum_choose(header, list(labels), pre) if l in labels]
         else:
@@ -293,7 +360,7 @@ def review_files(todo, src, local):
     kept = []
     for r in todo:
         item = r["item"]
-        if item["kind"] == "file" and (r["status"] == "different" or item.get("sudo")):
+        if item["kind"] == "file" and (r["status"] == "different" or item.get("sudo")) and not r.get("confirmed"):
             where = "with sudo" if item.get("sudo") else "a backup is kept"
             say(paint(f"\n{clean(item['path'], 120)}", "bold") + f"  ({'new file' if r['status'] == 'missing' else clean(r['detail'])}; {where})")
             show_diff(r, src, local)
@@ -334,11 +401,11 @@ def cmd_import(a):
         print_items(results, ("blocked",), "Cannot be applied here")
         if a.dry_run:
             print_items(results, ("missing",), "Missing (would be added)")
-            print_items(results, ("different",), "Different (only changed if ticked)")
+            print_items(results, ("different",), "Different (you are asked before any of these change)")
             say("\nDry run: nothing was changed.")
             return 0
         failed = []
-        todo = choose(results, a.yes)
+        todo = choose(results, a.yes, a.choose)
         if not a.yes:
             todo = review_files(todo, src, local)
             todo = add_requirements(todo, local)
@@ -761,8 +828,9 @@ def main(argv=None):
 
     s = sub.add_parser("import", help="plan, review and apply what this machine is missing")
     s.add_argument("--dry-run", action="store_true", help="plan only, change nothing")
-    s.add_argument("--yes", action="store_true", help="apply missing items without review (never different or system items)")
+    s.add_argument("--yes", action="store_true", help="add what is missing and match theme and font, without questions")
     s.add_argument("--from", dest="bundle", metavar="FILE", help="use an offline export instead of the fleet repo")
+    s.add_argument("--choose", action="store_true", help="tick items one by one instead of the short summary")
     s.add_argument("--pushed-by", metavar="MACHINE", help=argparse.SUPPRESS)
     s.set_defaults(fn=cmd_import)
 

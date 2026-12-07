@@ -14,14 +14,21 @@ from .util import Fail, collapse, expand, run
 
 FLEET_TEMPLATE = """\
 # omafleet: what the baseline machine shares with the fleet.
-# Edit on the baseline machine, then run: omafleet baseline
+#
+# You do not need to edit this file. Without changes a baseline shares your
+# apps (never drivers or other hardware packages), plugins, theme, font, and
+# the usual config: shell, terminal, Hyprland keybindings, look and input.
+#
+# Everything below is for when you want more. After editing, on the baseline
+# machine run: omafleet baseline
 
 [dotfiles]
-# Files or folders under your home. Secrets (~/.ssh, keyrings, tokens, .env,
-# browser profiles) are refused even if listed.
+defaults = true              # the usual config listed above
+# More files or folders under your home. Secrets (~/.ssh, keyrings, tokens,
+# .env, browser profiles) are refused even if listed.
 paths = [
-  # "~/.bashrc",
-  # "~/.config/starship.toml",
+  # "~/.config/omarchy/shell.json",   # bar layout
+  # "~/.config/hypr/autostart.lua",
 ]
 
 [system]
@@ -39,16 +46,17 @@ user = [
 ]
 
 [packages]
-# Explicitly installed packages that should not be part of the baseline.
-# `omafleet baseline` also asks about new packages and remembers what you
-# untick in packages-ignore.txt, next to this file.
+# Packages you installed that should stay on the baseline machine only.
+# `omafleet baseline --review-packages` lets you tick them instead; what you
+# untick there is remembered in packages-ignore.txt, next to this file.
 ignore = []
+include_hardware = false     # true also shares drivers, kernels, firmware
 
 [browser]
 # Settings and extension lists only; never history, cookies, logins or profiles.
-firefox_policies = true      # /etc/firefox/policies/policies.json
-firefox_userjs = true        # user.js in the default Firefox profile
-librewolf_overrides = true   # ~/.librewolf/librewolf.overrides.cfg
+firefox_policies = false     # /etc/firefox/policies/policies.json
+firefox_userjs = false       # user.js in the default Firefox profile
+librewolf_overrides = false  # ~/.librewolf/librewolf.overrides.cfg
 chromium_policies = []       # file names in /etc/chromium/policies/managed/
 brave_policies = []          # file names in /etc/brave/policies/managed/
 
@@ -90,14 +98,14 @@ def _strlist(value, what):
     return value
 
 
-def read_file(path):
+def read_file(path, limit=util.MAX_FILE_BYTES):
     """Bytes of a regular file within the size limit, 'unreadable', or None when absent."""
     try:
         st = os.stat(path)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > util.MAX_FILE_BYTES:
+        if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
             return "unreadable"
         with open(path, "rb") as fh:
-            return fh.read(util.MAX_FILE_BYTES + 1)
+            return fh.read(limit + 1)
     except FileNotFoundError:
         return None
     except (NotADirectoryError, IsADirectoryError):
@@ -133,6 +141,22 @@ class Local:
 
     def font(self):
         return self._once("font", lambda: run(["omarchy", "font", "current"])[1].strip())
+
+    def theme_dir(self):
+        """The current theme's folder when it is user-installed, else None (stock themes ship with Omarchy)."""
+        try:
+            slug = (util.HOME / ".local/state/omarchy/current/theme.name").read_text().strip()
+        except OSError:
+            return None
+        d = util.HOME / ".config/omarchy/themes" / slug
+        return d if re.fullmatch(r"[A-Za-z0-9._-]{1,100}", slug) and d.is_dir() and not d.is_symlink() else None
+
+    def has_theme(self, name):
+        slug = name.lower().replace(" ", "-")
+        if not re.fullmatch(r"[a-z0-9._-]{1,100}", slug):
+            return False
+        stock = Path(os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy") / "themes" / slug
+        return (util.HOME / ".config/omarchy/themes" / slug).is_dir() or stock.is_dir()
 
     # -- plugins
     def plugins(self):
@@ -187,7 +211,28 @@ class Local:
         return self._pkgs("sl", ["-Slq"])
 
     def default_pkgs(self):
-        return self._once("defaults", lambda: set(run(["omarchy-pkg-defaults"])[1].split()))
+        """Everything Omarchy itself installs on some machine: its default set and every list its installer ships."""
+        def probe():
+            names = set(run(["omarchy-pkg-defaults"])[1].split())
+            lists = Path(os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy") / "install"
+            for f in sorted(lists.glob("*.packages")):
+                try:
+                    for line in f.read_text().splitlines():
+                        line = line.split("#", 1)[0].strip()
+                        if line:
+                            names.add(line)
+                except OSError:
+                    pass
+            return names
+        return self._once("defaults", probe)
+
+    def kernel_pkgs(self):
+        """Installed kernels, whatever they are called, and their headers."""
+        def probe():
+            images = [str(p) for p in Path("/usr/lib/modules").glob("*/vmlinuz")]
+            names = set(run(["pacman", "-Qqo"] + images)[1].split()) if images else set()
+            return names | {n + "-headers" for n in names}
+        return self._once("kernels", probe)
 
     def has_command(self, name):
         return util.have(name)
@@ -245,7 +290,7 @@ class Local:
         dest = self.target(item)
         if dest is None:
             return None
-        data = read_file(dest)
+        data = read_file(dest, util.MAX_ASSET_BYTES)
         if isinstance(data, bytes) and item.get("scrub"):
             data = util.scrub_json(data) or data
         return data
@@ -285,8 +330,13 @@ def build_baseline(local, machine, fleet):
 
     # omarchy
     add("omarchy", "version", "omarchy.version", value=local.omarchy_version())
+    theme_dir = local.theme_dir()
     if local.theme():
-        add("omarchy", "theme", "omarchy.theme", value=local.theme())
+        url = None
+        if theme_dir and (theme_dir / ".git").exists():
+            c, o, _ = run(["git", "-C", str(theme_dir), "remote", "get-url", "origin"])
+            url = re.sub(r"^(https?://)[^/@]+@", r"\1", o.strip()) if c == 0 and o.strip() else None
+        add("omarchy", "theme", "omarchy.theme", value=local.theme(), **({"theme_url": url} if url else {}))
     if local.font():
         add("omarchy", "font", "omarchy.font", value=local.font())
 
@@ -303,19 +353,24 @@ def build_baseline(local, machine, fleet):
     # packages
     pk = fleet.get("packages", {}) or {}
     ignore = set(_strlist(pk.get("ignore"), "packages.ignore")) | local.default_pkgs()
-    for name in sorted(local.explicit_repo() - ignore):
-        if util.PKG_RE.match(name):
-            add("packages.repo", name, "pkg.repo")
-    for name in sorted(local.explicit_aur() - ignore):
-        if util.PKG_RE.match(name):
-            add("packages.aur", name, "pkg.aur")
+    hardware = 0
+    for section, kind, names in (("packages.repo", "pkg.repo", local.explicit_repo()), ("packages.aur", "pkg.aur", local.explicit_aur())):
+        for name in sorted(names - ignore):
+            if not util.PKG_RE.match(name):
+                continue
+            if (util.is_hardware(name) or name in local.kernel_pkgs()) and not pk.get("include_hardware", False):
+                hardware += 1
+                continue
+            add(section, name, kind)
+    if hardware:
+        notes.append(f"{hardware} hardware package(s) (drivers, kernel, firmware) stay on this machine")
 
-    def add_file(section, shown, src, store, sudo, scrub=False):
-        data = read_file(src)
+    def add_file(section, shown, src, store, sudo, scrub=False, limit=util.MAX_FILE_BYTES):
+        data = read_file(src, limit)
         if data is None:
             return False
         if data == "unreadable":
-            notes.append(f"{shown}: not a readable regular file under 1 MiB; skipped")
+            notes.append(f"{shown}: not a readable regular file under {limit // (1024 * 1024)} MiB; skipped")
             return False
         why = util.secret_content(data)
         if why:
@@ -328,9 +383,22 @@ def build_baseline(local, machine, fleet):
             mode=file_mode(src) or 0o644, sudo=sudo, scrub=scrub)
         return True
 
+    # a custom theme travels with the baseline: by its git URL, or as files when it is local
+    if theme_dir and not (theme_dir / ".git").exists():
+        total = 0
+        for f in sorted(p for p in theme_dir.rglob("*") if p.is_file() and not p.is_symlink())[: util.MAX_DIR_FILES]:
+            shown = collapse(f)
+            total += f.stat().st_size
+            if total > util.MAX_THEME_BYTES:
+                notes.append(f"theme {local.theme()}: larger than {util.MAX_THEME_BYTES // (1024 * 1024)} MiB; the rest of its files stay here")
+                break
+            add_file("omarchy", shown, f, "files/home/" + shown[2:], False, util.wants_scrub(shown), util.MAX_ASSET_BYTES)
+
     # dotfiles
     df = fleet.get("dotfiles", {}) or {}
-    for raw in _strlist(df.get("paths"), "dotfiles.paths"):
+    listed = _strlist(df.get("paths"), "dotfiles.paths")
+    wanted = [p for p in (util.DEFAULT_DOTFILES if df.get("defaults", True) else []) if p not in listed] + listed
+    for raw in wanted:
         root = expand(raw)
         if not util.inside(root, util.HOME) or ".." in Path(raw).parts:
             notes.append(f"{raw}: dotfiles must live under your home; skipped")
@@ -353,7 +421,7 @@ def build_baseline(local, machine, fleet):
                 rules[f"dotfiles:{shown}"] = {"only": [machine.name]}
                 notes.append(f"{shown}: describes this machine's hardware; kept to '{machine.name}' only")
             if not add_file("dotfiles", shown, f, "files/home/" + shown[2:], False, util.wants_scrub(shown)):
-                if not f.exists():
+                if not f.exists() and raw in listed:
                     notes.append(f"{shown}: listed in fleet.toml but not found here")
 
     # system files
@@ -381,7 +449,7 @@ def build_baseline(local, machine, fleet):
     # browser
     br = fleet.get("browser", {}) or {}
     for flag, path in BROWSER_SYSTEM.items():
-        if br.get(flag, True):
+        if br.get(flag, False):
             add_file("browser", path, Path(path), "files/root" + path, True)
     for flag, d in POLICY_DIRS.items():
         for fname in _strlist(br.get(flag), f"browser.{flag}"):
@@ -391,10 +459,10 @@ def build_baseline(local, machine, fleet):
             path = f"{d}/{fname}"
             if not add_file("browser", path, Path(path), "files/root" + path, True):
                 notes.append(f"{path}: listed in fleet.toml but not found here")
-    if br.get("librewolf_overrides", True):
+    if br.get("librewolf_overrides", False):
         add_file("browser", LIBREWOLF_OVERRIDES, expand(LIBREWOLF_OVERRIDES),
                  "files/home/.librewolf/librewolf.overrides.cfg", False)
-    if br.get("firefox_userjs", True):
+    if br.get("firefox_userjs", False):
         prof = local.firefox_profile()
         if prof:
             add_file("browser", FIREFOX_USERJS, prof / "user.js", "files/firefox/user.js", False)
@@ -424,6 +492,10 @@ def _valid_item(it, src):
             return f"bad {k}"
     if kind in ("omarchy.version", "omarchy.theme", "omarchy.font"):
         v = it.get("value")
+        url = it.get("theme_url")
+        if url is not None and (kind != "omarchy.theme" or not isinstance(url, str) or url.startswith("-")
+                                or len(url) > 500 or any(c.isspace() or not c.isprintable() for c in url)):
+            return "bad theme url"
         return None if isinstance(v, str) and v and len(v) < 200 and not v.startswith("-") else "bad value"
     if kind == "plugin":
         if not util.PLUGIN_ID_RE.match(name) or ".." in name:

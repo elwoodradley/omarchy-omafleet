@@ -109,11 +109,11 @@ class Run:
         label = f"{item['path']}"
         if dest is None:
             return self.step(label + " (no place for it here)", False)
-        data = read_file(self.src / item["store"])
+        data = read_file(self.src / item["store"], util.MAX_ASSET_BYTES)
         if not isinstance(data, bytes) or util.sha256(data) != item["sha256"]:
             return self.step(label + " (stored copy does not match the baseline)", False)
         sudo = bool(item.get("sudo"))
-        existing = read_file(dest)
+        existing = read_file(dest, util.MAX_ASSET_BYTES)
         if existing == "unreadable":
             existing = _sudo_read(dest) if sudo else None
             if existing is None:
@@ -146,6 +146,11 @@ class Run:
         item = res["item"]
         what = "theme" if item["kind"] == "omarchy.theme" else "font"
         before = self.local.theme() if what == "theme" else self.local.font()
+        if what == "theme" and item.get("theme_url") and not self.local.has_theme(item["value"]):
+            if call(["omarchy", "theme", "install", item["theme_url"]]) != 0:
+                return self.step(f"theme install {item['theme_url']}", False)
+        if what == "theme" and not self.local.has_theme(item["value"]):
+            return self.step(f"theme set {item['value']} (that theme is not installed here)", False)
         ok = call(["omarchy", what, "set", item["value"]]) == 0
         if ok:
             self.log(type="omarchy", what=what, previous=before)
@@ -157,7 +162,10 @@ def run_plan(todo, src, local, baseline):
     by = lambda kind: [t for t in todo if t["item"]["kind"] == kind]
     r.packages([t["name"] for t in by("pkg.repo")], aur=False)
     r.packages([t["name"] for t in by("pkg.aur")], aur=True)
-    rest = [t for t in todo if t["item"]["kind"] not in ("pkg.repo", "pkg.aur")]
+    # Theme and font go last, after a custom theme's own files have been written.
+    late = ("omarchy.theme", "omarchy.font")
+    rest = ([t for t in todo if t["item"]["kind"] not in ("pkg.repo", "pkg.aur") + late]
+            + [t for t in todo if t["item"]["kind"] in late])
     if rest:
         say(paint("\nApplying", "bold"))
     for t in rest:

@@ -17,7 +17,7 @@ LOCK = "no-port-forwarding,no-X11-forwarding,no-agent-forwarding"
 
 # What a locked fleet key may run on a target: sub-command -> flags it may carry.
 GATE = {
-    "import": {"--dry-run": 0, "--pushed-by": 1},
+    "import": {"--dry-run": 0, "--choose": 0, "--pushed-by": 1},
     "baseline": {},
     "status": {"--json": 0},
     "checkin": {},

@@ -22,6 +22,8 @@ SHELL_JSON = HOME / ".config/omarchy/shell.json"
 
 VERSION = "0.2.0"
 MAX_FILE_BYTES = 1024 * 1024
+MAX_ASSET_BYTES = 16 * 1024 * 1024   # theme images and the like
+MAX_THEME_BYTES = 64 * 1024 * 1024
 MAX_DIR_FILES = 200
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -170,6 +172,38 @@ SECRET_CONTENT = re.compile(
     rb"|\bsk-[A-Za-z0-9]{40,}"
 )
 SECRET_KEY = re.compile(r"token|secret|passw(or)?d|api[-_]?key|credential|bearer|private[-_]?key", re.I)
+
+# Packages every machine already has the right version of for its own hardware,
+# plus Omarchy's own packages and the base system.
+# They never travel unless fleet.toml says packages.include_hardware = true.
+HARDWARE_PACKAGES = [
+    "linux", "linux-lts", "linux-zen", "linux-hardened", "linux-headers", "linux-*-headers", "linux-firmware*",
+    "*-firmware", "*-ucode", "*-dkms", "mesa", "lib32-mesa", "mesa-utils", "vulkan-radeon", "lib32-vulkan-radeon",
+    "vulkan-intel", "lib32-vulkan-intel", "vulkan-nouveau", "lib32-vulkan-nouveau", "vulkan-swrast",
+    "xf86-video-*", "xf86-input-*", "nvidia*", "lib32-nvidia*", "libva-*-driver", "intel-media-driver",
+    "intel-gmmlib", "intel-compute-runtime", "intel-gpu-tools", "vpl-gpu-rt", "onevpl-*", "libvdpau-va-gl",
+    "rocm-*", "hip-runtime-amd", "opencl-amd", "opencl-nvidia", "opencl-rusticl-mesa", "cuda*", "broadcom-wl*",
+    "lact", "corectrl", "radeontop", "amdgpu_top", "tlp", "tlp-*", "thermald", "throttled", "thinkfan", "tpacpi-bat",
+    "fprintd", "libfprint*", "iio-sensor-proxy", "asusctl", "supergfxctl", "framework-*", "fw-ectool*", "t2-*",
+    "apple-*", "asahi-*", "limine*", "grub", "refind", "efibootmgr", "mkinitcpio*", "dracut", "plymouth*",
+    "snapper", "btrfs-progs", "cryptsetup", "lvm2", "mdadm", "zram-generator", "power-profiles-daemon",
+    "omarchy", "omarchy-*", "base", "sudo",
+]
+
+
+def is_hardware(name):
+    return any(fnmatch.fnmatch(name, pat) for pat in HARDWARE_PACKAGES)
+
+
+# What a baseline shares when fleet.toml does not say otherwise: the config
+# people expect to follow them. Files that do not exist are skipped.
+DEFAULT_DOTFILES = [
+    "~/.bashrc", "~/.config/starship.toml",
+    "~/.config/alacritty/alacritty.toml", "~/.config/ghostty/config", "~/.config/kitty/kitty.conf", "~/.config/foot/foot.ini",
+    "~/.config/hypr/bindings.lua", "~/.config/hypr/looknfeel.lua", "~/.config/hypr/input.lua",
+    "~/.config/hypr/bindings.conf", "~/.config/hypr/looknfeel.conf", "~/.config/hypr/input.conf",
+    "~/.config/btop/btop.conf", "~/.config/lazygit/config.yml", "~/.config/fastfetch/config.jsonc",
+]
 
 # Config that describes one machine's hardware; it stays there unless a rule says otherwise.
 MACHINE_LOCAL = ["~/.config/hypr/monitors.lua", "~/.config/hypr/monitors.conf"]

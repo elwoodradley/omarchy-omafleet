@@ -328,7 +328,7 @@ PanelKeyCatcher {
           ItemRow {
             required property var modelData
             status: modelData.status
-            name: root.t("omarchy." + modelData.name)
+            name: modelData.name.charAt(0) === "~" ? modelData.name : root.t("omarchy." + modelData.name)
             detail: modelData.detail
           }
         }
