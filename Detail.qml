@@ -16,6 +16,10 @@ PanelKeyCatcher {
   property bool loading: false
   property var logo: ({ cols: 0, rows: 0, runs: [] })
   property string view: "machines"
+  property real roomHeight: Style.space(760)
+  // What is left for a scrolling list once the tabs, setup notice and footnotes have their space.
+  readonly property real listRoom: Math.max(Style.space(160),
+    roomHeight - header.implicitHeight - (setup.visible ? setup.implicitHeight + column.spacing : 0) - column.spacing)
 
   readonly property color fg: Commons.Color.popups.text
   readonly property var captured: Model.capturedDate(status.captured)
@@ -166,6 +170,7 @@ PanelKeyCatcher {
     spacing: Style.space(12)
 
     Item {
+      id: header
       width: parent.width
       implicitHeight: tabs.implicitHeight
       Row {
@@ -208,6 +213,7 @@ PanelKeyCatcher {
 
     // ------------------------------------------------------- not set up yet
     Column {
+      id: setup
       width: parent.width
       spacing: Style.space(10)
       visible: !root.status.configured
@@ -249,6 +255,14 @@ PanelKeyCatcher {
 
     // ------------------------------------------------------------- machines
     Column {
+      id: machinesView
+      // Height of everything in this view except the scrolling list.
+      readonly property real extras: {
+        var h = 0
+        for (var i = 0; i < children.length; i++)
+          if (children[i] !== cardFlick && children[i].visible) h += children[i].implicitHeight + spacing
+        return h
+      }
       width: parent.width
       spacing: Style.space(8)
       visible: root.view === "machines"
@@ -262,7 +276,7 @@ PanelKeyCatcher {
       Flickable {
         id: cardFlick
         width: parent.width
-        height: Math.min(cards.implicitHeight, Style.space(680))
+        height: Math.min(cards.implicitHeight, root.listRoom - machinesView.extras)
         contentHeight: cards.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -558,6 +572,13 @@ PanelKeyCatcher {
 
     // ---------------------------------------------------------- differences
     Column {
+      id: differencesView
+      readonly property real extras: {
+        var h = 0
+        for (var i = 0; i < children.length; i++)
+          if (children[i] !== fleetFlick && children[i].visible) h += children[i].implicitHeight + spacing
+        return h
+      }
       width: parent.width
       spacing: Style.space(8)
       visible: root.view === "differences" && root.status.configured
@@ -604,7 +625,7 @@ PanelKeyCatcher {
       Flickable {
         id: fleetFlick
         width: parent.width
-        height: Math.min(fleetColumn.implicitHeight, Style.space(460))
+        height: Math.min(fleetColumn.implicitHeight, root.listRoom - differencesView.extras)
         contentHeight: fleetColumn.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds

@@ -171,6 +171,8 @@ Panel {
       fleet: root.fleet
       machines: root.machines
       logo: root.logo
+      // Room the screen leaves for the panel's content, so the lists scroll inside it instead of being cut off.
+      roomHeight: Math.min(Style.space(820), panel.availableCardHeight > 0 ? panel.availableCardHeight : Style.space(820)) - panel.verticalContentInset
       loading: root.loading
 
       onCloseRequested: root.close()

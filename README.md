@@ -239,6 +239,16 @@ node tests/model.test.js
 omarchy plugin validate .
 ```
 
+## Update
+
+```bash
+omarchy plugin update io.github.elwoodradley.omafleet --yes
+omarchy restart shell
+```
+
+The shell keeps a plugin's panel code in memory until it restarts, so without
+the second command the panel can show a mix of old and new.
+
 ## Remove
 
 ```bash
