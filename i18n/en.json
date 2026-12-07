@@ -103,5 +103,6 @@
   },
   "diff.baseline": "Baseline from %1, captured %2",
   "diff.baselineNoDate": "Baseline from %1",
-  "action.rebaseline": "Update baseline"
+  "action.rebaseline": "Update baseline",
+  "action.refreshHint": "Fetch the fleet repo and check again"
 }

@@ -58,16 +58,15 @@ Panel {
   }
 
   // Reads the other machines' last reports from disk; pulls them first only if the user turned that on.
-  function refreshMachines() {
+  // `pull` is true only when the user pressed Refresh: an explicit request to fetch the fleet repo.
+  function refreshMachines(pull) {
     if (machinesProc.running) return
-    machinesProc.command = fetchFleet ? [cli, "machines", "--json", "--fetch"] : [cli, "machines", "--json"]
+    machinesProc.command = fetchFleet || pull === true ? [cli, "machines", "--json", "--fetch"] : [cli, "machines", "--json"]
     machinesProc.running = true
   }
 
   // Called by the base Panel's IPC and by the bar for summon/toggle.
   function open() {
-    refresh()
-    refreshFleet()
     refreshMachines()
     controller.show()
   }
@@ -79,13 +78,13 @@ Panel {
     close()
   }
 
-  Component.onCompleted: { refresh(); refreshMachines() }
+  Component.onCompleted: refreshMachines()
 
   Timer {
     interval: root.refreshMinutes * 60000
     repeat: true
     running: true
-    onTriggered: { root.refresh(); root.refreshMachines() }
+    onTriggered: root.refreshMachines()
   }
 
   Process {
@@ -116,6 +115,8 @@ Panel {
       waitForEnd: true
       onStreamFinished: root.machines = Model.parseMachines(String(text || "").substring(0, 4194304))
     }
+    // The other views read the same repo, so they follow once any pull is done.
+    onExited: { root.refresh(); root.refreshFleet() }
   }
 
   WidgetButton {
@@ -177,7 +178,7 @@ Panel {
 
       onCloseRequested: root.close()
       onRunRequested: function(action, machine) { root.runInTerminal(action, machine) }
-      onRefreshRequested: { root.refresh(); root.refreshFleet(); root.refreshMachines() }
+      onRefreshRequested: root.refreshMachines(true)
     }
   }
 }

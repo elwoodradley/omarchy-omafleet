@@ -205,6 +205,7 @@ PanelKeyCatcher {
         }
         Button {
           text: root.t("action.refresh")
+          tooltipText: root.t("action.refreshHint")
           fontSize: Style.font.caption
           onClicked: root.refreshRequested()
         }
