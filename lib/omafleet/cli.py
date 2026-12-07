@@ -284,7 +284,7 @@ def choose(results, yes, tick=False):
             rs = [r for r in auto if r["section"] == section]
             if not rs:
                 continue
-            names = ", ".join(clean(r["item"].get("value") or r["name"], 28) for r in rs[:5]) + (f" and {len(rs) - 5} more" if len(rs) > 5 else "")
+            names = ", ".join("bar layout" if r["item"]["kind"] == "bar" else clean(r["item"].get("value") or r["name"], 28) for r in rs[:5]) + (f" and {len(rs) - 5} more" if len(rs) > 5 else "")
             verb = "set" if section == "omarchy" and all(r.get("default") for r in rs) else "add"
             say(f"  {verb} {len(rs)} in {TITLES[section]}: {names}")
         if differ:

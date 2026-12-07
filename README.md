@@ -47,6 +47,11 @@ omafleet import         # a short summary, then Apply / Let me choose / Cancel
   microcode, the bootloader, the base system and everything Omarchy installs
   itself never travel: each machine already has what its own hardware needs.
 - **Plugins**, by git URL.
+- **Bar layout:** the same widgets in the same places, and the same plugins
+  switched on, so a stock clock you replaced on the baseline machine is
+  replaced everywhere. Each machine keeps its own tokens, and everything else
+  in `shell.json` (idle times, bar position) is left alone. Turn it off with
+  `[bar] sync = false` in `fleet.toml`.
 - **Theme and font.** A custom theme travels too: by its git URL, or as files
   when it only exists on the baseline machine.
 - **The usual config:** `.bashrc`, starship, terminal configs, Hyprland
@@ -60,8 +65,7 @@ files that already exist with different content get one question: replace all
 ### Advanced
 
 Everything else is opt-in through `~/.local/share/omafleet/repo/fleet.toml` on
-the baseline machine: extra dotfiles (for example the bar layout,
-`~/.config/omarchy/shell.json`), `/etc` files, services, browser policies,
+the baseline machine: extra dotfiles, `/etc` files, services, browser policies,
 per-machine tags and rules, and `include_hardware`. `omafleet baseline
 --review-packages` lets you tick packages one by one, and `omafleet import
 --choose` does the same for every item on import.

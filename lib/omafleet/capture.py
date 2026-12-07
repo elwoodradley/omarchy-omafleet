@@ -16,8 +16,9 @@ FLEET_TEMPLATE = """\
 # omafleet: what the baseline machine shares with the fleet.
 #
 # You do not need to edit this file. Without changes a baseline shares your
-# apps (never drivers or other hardware packages), plugins, theme, font, and
-# the usual config: shell, terminal, Hyprland keybindings, look and input.
+# apps (never drivers or other hardware packages), plugins, bar layout, theme,
+# font, and the usual config: shell, terminal, Hyprland keybindings, look and
+# input.
 #
 # Everything below is for when you want more. After editing, on the baseline
 # machine run: omafleet baseline
@@ -44,6 +45,9 @@ system = [
 user = [
   # "syncthing.service",
 ]
+
+[bar]
+sync = true                  # same widgets in the same places, same plugins switched on
 
 [packages]
 # Packages you installed that should stay on the baseline machine only.
@@ -78,6 +82,36 @@ POLICY_DIRS = {
 }
 LIBREWOLF_OVERRIDES = "~/.librewolf/librewolf.overrides.cfg"
 FIREFOX_USERJS = "firefox-profile:user.js"
+
+
+BAR_SECTIONS = ("left", "centerBegin", "center", "centerEnd", "right", "tray")
+
+
+def bar_state(obj):
+    """The part of shell.json that says which widgets and plugins are on, and where."""
+    bar = obj.get("bar") if isinstance(obj.get("bar"), dict) else {}
+    layout = bar.get("layout") if isinstance(bar.get("layout"), dict) else {}
+    return {
+        "layout": {s: [e for e in layout.get(s, []) if isinstance(e, dict) and isinstance(e.get("id"), str)]
+                   for s in BAR_SECTIONS if isinstance(layout.get(s), list)},
+        "plugins": [e for e in obj.get("plugins", []) if isinstance(e, dict) and isinstance(e.get("id"), str)]
+                   if isinstance(obj.get("plugins"), list) else [],
+        "disabledPlugins": [e for e in obj.get("disabledPlugins", []) if isinstance(e, str)]
+                           if isinstance(obj.get("disabledPlugins"), list) else [],
+    }
+
+
+def bar_filter(state, known):
+    """Drop widgets and plugins this machine does not have, so a skipped plugin is not a permanent difference."""
+    return {
+        "layout": {s: [e for e in entries if e["id"] in known] for s, entries in state["layout"].items()},
+        "plugins": [e for e in state["plugins"] if e["id"] in known],
+        "disabledPlugins": [e for e in state["disabledPlugins"] if e in known],
+    }
+
+
+def bar_canon(state):
+    return json.dumps(util._scrub(state), sort_keys=True)
 
 
 def load_fleet(repo):
@@ -150,6 +184,14 @@ class Local:
             return None
         d = util.HOME / ".config/omarchy/themes" / slug
         return d if re.fullmatch(r"[A-Za-z0-9._-]{1,100}", slug) and d.is_dir() and not d.is_symlink() else None
+
+    def shell_obj(self):
+        """Parsed shell.json, or None when it is missing or not JSON."""
+        try:
+            obj = json.loads(util.SHELL_JSON.read_text())
+        except (OSError, ValueError):
+            return None
+        return obj if isinstance(obj, dict) else None
 
     def has_theme(self, name):
         slug = name.lower().replace(" ", "-")
@@ -340,6 +382,11 @@ def build_baseline(local, machine, fleet):
     if local.font():
         add("omarchy", "font", "omarchy.font", value=local.font())
 
+    # which widgets are on the bar, in what order, and which plugins are switched on
+    shell = local.shell_obj()
+    if shell is not None and (fleet.get("bar", {}) or {}).get("sync", True):
+        add("omarchy", "bar", "bar", data=util._scrub(bar_state(shell)))
+
     # plugins
     for pid, p in sorted(local.plugins().items()):
         if p["first_party"]:
@@ -497,6 +544,18 @@ def _valid_item(it, src):
                                 or len(url) > 500 or any(c.isspace() or not c.isprintable() for c in url)):
             return "bad theme url"
         return None if isinstance(v, str) and v and len(v) < 200 and not v.startswith("-") else "bad value"
+    if kind == "bar":
+        d = it.get("data")
+        if name != "bar" or not isinstance(d, dict) or len(json.dumps(d)) > 300000:
+            return "bad bar layout"
+        layout, plugins, off = d.get("layout"), d.get("plugins"), d.get("disabledPlugins")
+        entry_ok = lambda e: isinstance(e, dict) and isinstance(e.get("id"), str) and bool(util.PLUGIN_ID_RE.match(e["id"]))
+        if (not isinstance(layout, dict) or any(s not in BAR_SECTIONS or not isinstance(v, list) or not all(map(entry_ok, v))
+                                                for s, v in layout.items())
+                or not isinstance(plugins, list) or not all(map(entry_ok, plugins))
+                or not isinstance(off, list) or not all(isinstance(e, str) and util.PLUGIN_ID_RE.match(e) for e in off)):
+            return "bad bar layout"
+        return None
     if kind == "plugin":
         if not util.PLUGIN_ID_RE.match(name) or ".." in name:
             return "bad plugin id"

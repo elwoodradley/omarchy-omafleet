@@ -1,6 +1,6 @@
 """Compare a baseline with this machine. Read-only."""
 
-from . import util
+from . import capture, util
 
 # Plugins whose manifest cannot say what else they need.
 BUILTIN_REQUIRES = {
@@ -61,10 +61,19 @@ def _state(item, local, machine):
             return "ok", "", False
         if machine.hold and not util.version_ge(machine.hold, want):
             return "held", f"held at {machine.hold}; baseline is {want}", False
+        if util.version_ge(have, want):
+            return "different", f"here {have} is newer than the baseline's {want}; update the baseline machine", False
         return "different", f"here {have}, baseline {want}; run omarchy update", False
     if kind in ("omarchy.theme", "omarchy.font"):
         have = local.theme() if kind == "omarchy.theme" else local.font()
         return ("ok", "", False) if have == item["value"] else ("different", f"here {have}, baseline {item['value']}", True)
+    if kind == "bar":
+        obj = local.shell_obj()
+        if obj is None:
+            return "blocked", "this machine's shell.json cannot be read", False
+        known = set(local.plugins())
+        same = capture.bar_canon(capture.bar_filter(item["data"], known)) == capture.bar_canon(capture.bar_filter(capture.bar_state(obj), known))
+        return ("ok", "", False) if same else ("different", "widgets, their order or their settings differ", True)
     if kind == "plugin":
         here = local.plugins().get(item["name"])
         want = "enabled" if item["enabled"] else "disabled"
@@ -119,7 +128,7 @@ def build(baseline, local, machine):
         r = {"key": item["key"], "section": item["section"], "name": item["name"],
              "status": status, "detail": detail, "actionable": actionable, "item": item}
         # Matching the baseline's theme and font is part of a plain import.
-        if item["kind"] in ("omarchy.theme", "omarchy.font") and status == "different":
+        if item["kind"] in ("omarchy.theme", "omarchy.font", "bar") and status == "different":
             r["default"] = True
         if item["kind"] == "plugin" and status in ("ok", "missing", "different"):
             r["requires_missing"] = missing_requires(item, local)

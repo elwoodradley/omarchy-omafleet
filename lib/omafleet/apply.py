@@ -6,7 +6,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from . import util
+from . import capture, util
 from .capture import read_file
 from .util import call, collapse, paint, run, say
 
@@ -133,6 +133,36 @@ class Run:
             self.log(type="file", path=str(dest), sudo=sudo, backup=backup, mode=old_mode)
         self.step(("write " if backup is None else "update ") + label, ok)
 
+    def bar(self, res):
+        """Match the baseline's bar: same widgets, same places, same plugins on. Other shell.json settings stay."""
+        obj = self.local.shell_obj()
+        existing = read_file(util.SHELL_JSON)
+        if obj is None or not isinstance(existing, bytes):
+            return self.step("bar layout (this machine's shell.json cannot be read)", False)
+        known = set(capture.Local().plugins())          # after any plugins this import just added
+        want = capture.bar_filter(res["item"]["data"], known)
+        have = capture.bar_state(obj)
+        new = dict(obj)
+        bar = dict(obj["bar"]) if isinstance(obj.get("bar"), dict) else {}
+        # A widget keeps this machine's own token-like settings wherever it ends up on the bar.
+        mine = {e["id"]: e for entries in list(have["layout"].values()) + [have["plugins"]] for e in entries}
+        keep = lambda entries: [util._restore(e, mine.get(e["id"])) for e in entries]
+        bar["layout"] = {section: keep(entries) for section, entries in want["layout"].items()}
+        new["bar"] = bar
+        if want["plugins"] or "plugins" in obj:
+            new["plugins"] = keep(want["plugins"])
+        if want["disabledPlugins"] or "disabledPlugins" in obj:
+            new["disabledPlugins"] = want["disabledPlugins"]
+        self._n += 1
+        backup = f"files/{self._n:04d}"
+        (self.dir / backup).write_bytes(existing)
+        (self.dir / backup).chmod(0o600)
+        mode = capture.file_mode(util.SHELL_JSON) or 0o644
+        ok = _write_home((json.dumps(new, indent=2, ensure_ascii=False) + "\n").encode(), util.SHELL_JSON, mode)
+        if ok:
+            self.log(type="file", path=str(util.SHELL_JSON), sudo=False, backup=backup, mode=mode)
+        self.step("bar layout", ok)
+
     def service(self, res):
         item = res["item"]
         verb = "enable" if item["state"] == "enabled" else "disable"
@@ -163,7 +193,7 @@ def run_plan(todo, src, local, baseline):
     r.packages([t["name"] for t in by("pkg.repo")], aur=False)
     r.packages([t["name"] for t in by("pkg.aur")], aur=True)
     # Theme and font go last, after a custom theme's own files have been written.
-    late = ("omarchy.theme", "omarchy.font")
+    late = ("bar", "omarchy.theme", "omarchy.font")
     rest = ([t for t in todo if t["item"]["kind"] not in ("pkg.repo", "pkg.aur") + late]
             + [t for t in todo if t["item"]["kind"] in late])
     if rest:
@@ -176,6 +206,8 @@ def run_plan(todo, src, local, baseline):
             r.file(t)
         elif kind == "service":
             r.service(t)
+        elif kind == "bar":
+            r.bar(t)
         elif kind in ("omarchy.theme", "omarchy.font"):
             r.omarchy(t)
     r.log(type="end", failed=r.failed)

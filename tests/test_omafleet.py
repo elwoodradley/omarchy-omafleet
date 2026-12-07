@@ -141,6 +141,49 @@ class Planning(unittest.TestCase):
         self.assertFalse(r[1].get("default"), "font already matches")
         self.assertFalse(r[2].get("default"), "a plugin switched off here on purpose is not flipped by default")
 
+    def test_bar_layout_follows_the_baseline(self):
+        util.SHELL_JSON.parent.mkdir(parents=True, exist_ok=True)
+        local_shell = {"version": 1, "idle": {"lock": 300}, "bar": {"position": "top", "layout": {
+            "left": [{"id": "omarchy.menu"}], "center": [{"id": "omarchy.clock"}, {"id": "omarchy.weather"}],
+            "right": [{"id": "acme.music", "apiToken": "MINE"}, {"id": "omarchy.power"}]}}}
+        util.SHELL_JSON.write_text(json.dumps(local_shell))
+        base = {"layout": {"left": [{"id": "omarchy.menu"}, {"id": "acme.music", "clientId": "abc"}],
+                           "center": [{"id": "gd.timepiece", "format": "HH:mm"}, {"id": "not.installed.here"}],
+                           "right": [{"id": "omarchy.tailscale"}, {"id": "omarchy.power"}]},
+                "plugins": [{"id": "acme.saver"}], "disabledPlugins": []}
+        known = {k: {"enabled": True, "first_party": k.startswith("omarchy."), "url": None, "section": ""}
+                 for k in ("omarchy.menu", "omarchy.clock", "omarchy.weather", "omarchy.power", "omarchy.tailscale", "acme.music", "gd.timepiece", "acme.saver")}
+        local = FakeLocal(plugins=known)
+        orig = capture.Local.plugins
+        capture.Local.plugins = lambda self: known       # the fresh probe apply makes after installing plugins
+        try:
+            it = item("omarchy", "bar", "bar", data=base)
+            r = self.plan([it], local)[0]
+            self.assertEqual((r["status"], r.get("default")), ("different", True))
+            sys.stdout = io.StringIO()
+            try:
+                run = apply.run_plan([r], Path(TMP), local, {"machine": "desk", "captured": "t"})
+            finally:
+                sys.stdout = sys.__stdout__
+            self.assertEqual(run.failed, [])
+            got = json.loads(util.SHELL_JSON.read_text())
+            self.assertEqual(got["idle"], {"lock": 300}, "everything outside the bar is left alone")
+            self.assertEqual(got["bar"]["position"], "top")
+            self.assertEqual([e["id"] for e in got["bar"]["layout"]["center"]], ["gd.timepiece"], "stock clock and weather give way; unknown plugin is skipped")
+            self.assertEqual(got["bar"]["layout"]["left"][1], {"id": "acme.music", "clientId": "abc", "apiToken": "MINE"})
+            self.assertEqual(got["plugins"], [{"id": "acme.saver"}])
+            self.assertNotIn("disabledPlugins", got)
+            self.assertEqual(self.plan([it], FakeLocal(plugins=known))[0]["status"], "ok")
+            d, journal = apply.last_journal()
+            sys.stdout = io.StringIO()
+            try:
+                apply.rollback(d, journal)
+            finally:
+                sys.stdout = sys.__stdout__
+            self.assertEqual(json.loads(util.SHELL_JSON.read_text()), local_shell)
+        finally:
+            capture.Local.plugins = orig
+
     def test_hardware_packages(self):
         for n in ("mesa", "vulkan-radeon", "lib32-vulkan-intel", "nvidia-open-dkms", "amd-ucode", "intel-ucode", "linux", "linux-lts-headers",
                   "linux-firmware-qcom", "sof-firmware", "xf86-video-amdgpu", "rocm-smi-lib", "limine", "lact"):
@@ -172,7 +215,7 @@ class RoundTrip(unittest.TestCase):
 
     def test_files(self):
         desk = util.Machine("desk", ["desktop"])
-        (HOME / ".config/omarchy").mkdir(parents=True)
+        (HOME / ".config/omarchy").mkdir(parents=True, exist_ok=True)
         (HOME / ".ssh").mkdir(exist_ok=True)
         (HOME / ".bashrc").write_text("alias a=b\n")
         (HOME / ".config/starship.toml").write_text("format = '$all'\n")
@@ -285,6 +328,9 @@ class Validation(unittest.TestCase):
             item("plugins", "acme.y", "plugin", first_party=False, enabled=True, url="https://x/y.git\n--evil"),
             item("services", "x", "service", unit="x; rm -rf ~", scope="system", state="enabled"),
             item("omarchy", "theme", "omarchy.theme", value="--help"),
+            item("omarchy", "bar", "bar", data={"layout": {"left": [{"id": "../evil"}]}, "plugins": [], "disabledPlugins": []}),
+            item("omarchy", "bar", "bar", data={"layout": {"middle": []}, "plugins": [], "disabledPlugins": []}),
+            item("omarchy", "bar", "bar", data="x"),
             fi("~/.ssh/authorized_keys"),
             fi("~/.config/../.ssh/authorized_keys"),
             fi("/etc/sudoers.d/x"),                       # system path without sudo flag

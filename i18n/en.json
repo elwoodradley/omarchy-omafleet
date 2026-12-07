@@ -114,5 +114,6 @@
   "card.failed": "Failed units",
   "card.pull": "Pull from baseline",
   "card.dryRun": "Dry run",
-  "card.ssh": "SSH in"
+  "card.ssh": "SSH in",
+  "omarchy.bar": "Bar layout"
 }
