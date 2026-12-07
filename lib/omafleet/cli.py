@@ -4,6 +4,7 @@ import argparse
 import difflib
 import json
 import os
+import shlex
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -417,6 +418,8 @@ def cmd_import(a):
             failed = run_.failed
             if failed:
                 warn(f"{len(failed)} step(s) failed; run omafleet import again after fixing them")
+        if a.bundle and a.adopt:
+            adopt(src, baseline, machine, a.pushed_by)
         if not a.bundle:
             fresh = capture.Local()
             after = plan.build(baseline, fresh, machine)
@@ -427,6 +430,24 @@ def cmd_import(a):
     finally:
         if a.bundle and src:
             shutil.rmtree(src, ignore_errors=True)
+
+
+def adopt(src, baseline, machine, sync_by):
+    """Keep a bundle's baseline as this machine's own copy, so the widget can compare against it.
+
+    Only for a machine that has no baseline and no remote of its own yet.
+    """
+    if not repo.exists() or repo.remote_url() or (util.REPO_DIR / "baseline.json").exists():
+        return
+    for name in ("baseline.json", "fleet.toml", IGNORE_FILE, "files"):
+        s, d = Path(src) / name, util.REPO_DIR / name
+        if s.is_dir():
+            shutil.copytree(s, d, dirs_exist_ok=True)
+        elif s.is_file():
+            shutil.copy2(s, d)
+    fresh = capture.Local()
+    save_snapshot(plan.build(baseline, fresh, machine), baseline, fresh, machine, sync_by=sync_by or machine.name)
+    repo.commit(f"import on {machine.name}" + (f", sent by {sync_by}" if sync_by else ""))
 
 
 # ------------------------------------------------------------ status/compare
@@ -656,6 +677,101 @@ def cmd_push(a):
     return 1 if failed else 0
 
 
+def cmd_send(a):
+    """Set up a new machine from this one: Omarchy and Tailscale are all it needs."""
+    me = util.load_machine()
+    if not (util.REPO_DIR / "baseline.json").is_file():
+        raise Fail("no baseline yet; run: omafleet baseline")
+    if a.user and not remote.USER_RE.match(a.user):
+        raise Fail("--user needs a plain login name")
+    ts = facts.tailscale_status()
+    if not ts:
+        raise Fail("Tailscale is not running here. `omafleet send` only talks to devices in your own tailnet.")
+    known = [s["machine"] for s in repo.read_snapshots(util.REPO_DIR)] + [me.name]
+    found = remote.new_candidates(ts, [] if a.host else known)
+    if a.host:
+        want = a.host.lower()
+        found = [p for p in found if want in (p["host"].lower(), p["dns"].lower(), p["dns"].lower().split(".")[0]) or want in p["ips"]]
+        if not found:
+            raise Fail(f"'{clean(a.host, 60)}' is not an online Linux device in your tailnet. On the new machine: "
+                       "install Tailscale, sign in, and run `sudo tailscale set --ssh`.")
+    if not found:
+        raise Fail("No new Linux device is online in your tailnet. On the new machine: install Tailscale "
+                   "(omarchy install service tailscale), sign in, and run `sudo tailscale set --ssh`.")
+    peer = found[0]
+    if len(found) > 1:
+        if not interactive():
+            raise Fail("more than one new device is online; name one: omafleet send <host>")
+        labels = [f"{p['host']}  ({(p['ips'] or ['?'])[0]})" for p in found]
+        i = pick_one("Which machine is the new one?", labels + ["Cancel"])
+        if i >= len(found):
+            raise Fail("cancelled")
+        peer = found[i]
+    target = (a.user + "@" if a.user else "") + peer["dns"]
+    baseline = capture.load_baseline(util.REPO_DIR)
+    say(paint(f"Send this setup to {clean(peer['host'], 60)}", "bold"))
+    say(f"  to        {target}  ({(peer['ips'] or ['?'])[0]}, over Tailscale)")
+    say(f"  baseline  from {baseline['machine']}, captured {baseline['captured']}, {len(baseline['items'])} items")
+    say("  it will   install the omafleet plugin there, copy the baseline across, and run the import")
+    say("            in this terminal, so its questions and sudo prompt come to you here")
+    if not a.yes and not confirm("Go ahead?", default=True):
+        raise Fail("cancelled; nothing was sent")
+
+    hint = ("could not log in. On the new machine run `sudo tailscale set --ssh` (or enable sshd), "
+            "and use --user if the login name differs.")
+    code = remote.new_run(target, "command -v omarchy >/dev/null 2>&1")
+    if code == 255:
+        raise Fail(hint)
+    if code != 0:
+        raise Fail("that machine does not have Omarchy installed")
+
+    say(paint("\n1/3  omafleet plugin", "bold"))
+    q = shlex.quote
+    code = remote.new_run(target, f"if [ -x {remote.PLUGIN_CLI} ]; then omarchy plugin update {remote.PLUGIN_ID} --yes; "
+                                  f"else omarchy plugin add {q(remote.PLUGIN_URL)} --enable; fi", tty=True)
+    if code != 0 and remote.new_run(target, f"test -x {remote.PLUGIN_CLI}") != 0:
+        raise Fail("the plugin was not installed there; nothing else was changed")
+
+    say(paint("\n2/3  copy the baseline", "bold"))
+    (util.DATA_DIR / "tmp").mkdir(parents=True, exist_ok=True)
+    bundle = util.DATA_DIR / "tmp" / f"send-{os.getpid()}.tar.gz"
+    try:
+        repo.export(bundle)
+        if remote.new_upload(target, bundle) != 0:
+            raise Fail("could not copy the baseline across")
+    finally:
+        bundle.unlink(missing_ok=True)
+    say(f"  copied to {target}:~/{remote.INBOX}")
+
+    say(paint("\n3/3  import there", "bold"))
+    code = remote.new_run(target, f"{remote.PLUGIN_CLI} init >/dev/null && "
+                                  f"{remote.PLUGIN_CLI} import --from {remote.INBOX} --adopt --pushed-by {q(me.name)}; "
+                                  f"rc=$?; rm -f {remote.INBOX}; exit $rc", tty=True)
+    if code == 130:
+        raise Fail("interrupted")
+
+    # Bring its report home, so it shows up as a card here and on the rest of the fleet.
+    c, out, _ = remote.new_capture(target, f"{remote.PLUGIN_CLI} whoami")
+    try:
+        name = str(json.loads(out).get("machine", "")) if c == 0 else ""
+    except (ValueError, AttributeError):
+        name = ""
+    if util.NAME_RE.match(name) and name != me.name:
+        c, out, _ = remote.new_capture(target, f"cat .local/share/omafleet/repo/machines/{name}.json")
+        try:
+            snap = json.loads(out) if c == 0 and len(out) < 4 * 1024 * 1024 else None
+        except ValueError:
+            snap = None
+        if isinstance(snap, dict) and snap.get("machine") == name and isinstance(snap.get("status"), dict):
+            repo.write_snapshot(snap)
+            if repo.commit(f"import on {name}, sent by {me.name}"):
+                say(repo.push(me))
+            say(f"\n{name} is now part of the fleet.")
+    if code != 0:
+        warn("the import there did not finish cleanly; run it again with: omafleet send " + peer["host"])
+    return 1 if code != 0 else 0
+
+
 def cmd_ssh(a):
     return remote.shell(find_machine(a.machine)["target"])
 
@@ -831,6 +947,7 @@ def main(argv=None):
     s.add_argument("--yes", action="store_true", help="add what is missing and match theme and font, without questions")
     s.add_argument("--from", dest="bundle", metavar="FILE", help="use an offline export instead of the fleet repo")
     s.add_argument("--choose", action="store_true", help="tick items one by one instead of the short summary")
+    s.add_argument("--adopt", action="store_true", help=argparse.SUPPRESS)
     s.add_argument("--pushed-by", metavar="MACHINE", help=argparse.SUPPRESS)
     s.set_defaults(fn=cmd_import)
 
@@ -859,6 +976,12 @@ def main(argv=None):
     s.add_argument("--all", action="store_true", help="every online machine, one at a time")
     s.add_argument("--dry-run", action="store_true", help="show that machine's plan without changing anything")
     s.set_defaults(fn=cmd_push)
+
+    s = sub.add_parser("send", help="set up a new machine from this one, over Tailscale")
+    s.add_argument("host", nargs="?", help="its Tailscale name; left out, new devices in your tailnet are offered")
+    s.add_argument("--user", help="login name there, when it differs from yours")
+    s.add_argument("--yes", action="store_true", help="skip the confirmation here (the import there still asks)")
+    s.set_defaults(fn=cmd_send)
 
     s = sub.add_parser("ssh", help="open a shell on another fleet machine")
     s.add_argument("machine")

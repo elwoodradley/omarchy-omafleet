@@ -1,66 +1,109 @@
 # omafleet
 
-Keep every Omarchy machine you own matched to one baseline: plugins, packages,
-dotfiles, system files, services and browser settings. One machine is the
-baseline; the others import from it, skip what they already have, and add what
-they are missing.
+Move your whole Omarchy setup to a new computer in minutes. Your apps, plugins,
+theme, bar, keybindings, touchpad settings and config, captured from the
+machine you already like and applied to the new one, instead of installing and
+tweaking everything again by hand.
+
+```
+new laptop:     install Omarchy, sign in to Tailscale
+your computer:  click "Set up a new machine"     (or: omafleet send)
+```
+
+The new machine gets the plugin, your setup is copied to it over your own
+Tailscale network, and the import runs in a terminal on your computer so you
+see what is happening and answer its few questions there.
 
 > **Pre-release.** This is being tested on real machines and is not in the
-> Omarchy plugin marketplace yet. Use `omafleet import --dry-run` first.
+> Omarchy plugin marketplace yet.
 
 It is a bar widget plus an `omafleet` command. The widget only looks; every
-change happens in a terminal where you see the plan, each diff and any `sudo`
-prompt first.
+change happens in a terminal where you see the plan and any `sudo` prompt
+first. Afterwards it keeps your machines in step: change something on your main
+computer, and the others can pull it.
 
-## Install
+## What moves
 
-```bash
-omarchy plugin add https://github.com/elwoodradley/omarchy-omafleet.git --enable
-~/.config/omarchy/plugins/io.github.elwoodradley.omafleet/bin/omafleet init <private-git-url>
-```
-
-`init` writes this machine's profile, clones (or creates) the fleet repo, and
-links `omafleet` into `~/.local/bin`. Leave the URL off to start with a local
-repo and add the remote later with `omafleet init <private-git-url>`.
-
-Requirements, all shipped with Omarchy: `python3` (standard library only),
-`git`, `gum`, `pacman`, and `yay` for AUR packages.
-
-## Use
-
-On the machine the others should match:
-
-```bash
-omafleet baseline       # capture, commit, push; no questions
-```
-
-On every other machine:
-
-```bash
-omafleet init <private-git-url>
-omafleet import         # a short summary, then Apply / Let me choose / Cancel
-```
-
-### What is shared by default
-
-- **Apps:** the packages you installed yourself. Drivers, kernels, firmware,
-  microcode, the bootloader, the base system and everything Omarchy installs
-  itself never travel: each machine already has what its own hardware needs.
+- **Apps:** the packages you installed yourself, from the repos and the AUR.
+  Drivers, kernels, firmware, microcode, the bootloader and everything Omarchy
+  installs itself never move: each machine already has what its own hardware
+  needs.
 - **Plugins**, by git URL.
 - **Bar layout:** the same widgets in the same places, and the same plugins
-  switched on, so a stock clock you replaced on the baseline machine is
-  replaced everywhere. Each machine keeps its own tokens, and everything else
-  in `shell.json` (idle times, bar position) is left alone. Turn it off with
-  `[bar] sync = false` in `fleet.toml`.
+  switched on. Each machine keeps its own tokens.
 - **Theme and font.** A custom theme travels too: by its git URL, or as files
-  when it only exists on the baseline machine.
+  when it only exists on your computer.
 - **The usual config:** `.bashrc`, starship, terminal configs, Hyprland
   keybindings, look-and-feel and input (touchpad, gestures, keyboard), btop
   and lazygit. Monitor layout stays on the machine it describes.
 
-`omafleet import` adds what is missing and sets the theme and font. Config
-files that already exist with different content get one question: replace all
-(backups kept), show each diff, or keep this machine's.
+What never moves: `~/.ssh`, keyrings, tokens, `.env` files, browser profiles,
+history, cookies or saved passwords.
+
+## Install
+
+On the computer whose setup you want to keep:
+
+```bash
+omarchy plugin add https://github.com/elwoodradley/omarchy-omafleet.git --enable
+~/.config/omarchy/plugins/io.github.elwoodradley.omafleet/bin/omafleet init
+omafleet baseline
+```
+
+`init` writes this machine's profile and links `omafleet` into `~/.local/bin`.
+`baseline` captures the setup; it asks nothing. Run it again whenever you want
+to update what a new machine will get.
+
+Requirements, all shipped with Omarchy: `python3` (standard library only),
+`git`, `gum`, `pacman`, and `yay` for AUR packages.
+
+## Set up a new machine
+
+1. On the new machine, install Omarchy, then Tailscale, and let your other
+   devices log in to it:
+   ```bash
+   omarchy install service tailscale
+   sudo tailscale set --ssh
+   ```
+2. On your computer, click the omafleet icon and **Set up a new machine**, or
+   run:
+   ```bash
+   omafleet send
+   ```
+   It lists the new Linux devices in your tailnet, asks you to confirm the
+   one you mean, installs the plugin there, copies the baseline across and
+   runs the import. Omarchy's third-party plugin warning, the summary
+   (Apply / Let me choose / Cancel), the one question about config files that
+   already exist, and the `sudo` prompt all appear in that terminal.
+
+`omafleet send` only talks to a device that is online in your own tailnet, logs
+in as you (Tailscale SSH or your usual SSH access; `--user` if the login name
+differs), and sends nothing to any other service. Every file it replaces is
+backed up first; `omafleet rollback` on the new machine restores them.
+
+### Without Tailscale
+
+Carry the setup on a USB stick instead:
+
+```bash
+omafleet export -o setup.tar.gz          # on your computer
+omafleet import --from setup.tar.gz      # on the new machine, after installing the plugin
+```
+
+## Keeping several machines in step
+
+Optional. Give the setup a private git repo and every machine can pull changes
+and report how it differs:
+
+```bash
+omafleet init <private-git-url>     # on each machine
+omafleet baseline                   # on the one the others should match
+omafleet import                     # on the others
+```
+
+omafleet refuses to push to a repo it can see is public. The widget's
+**Machines** tab then shows a card per machine, and **Differences** shows what
+does not match.
 
 ### Advanced
 
@@ -73,6 +116,7 @@ per-machine tags and rules, and `include_hardware`. `omafleet baseline
 | Command | What it does |
 |---|---|
 | `omafleet baseline` | Capture this machine, commit and push to the fleet repo |
+| `omafleet send [host]` | Set up a new machine in your tailnet from this one |
 | `omafleet import` | Summarise and apply what is missing. `--dry-run` changes nothing; `--choose` ticks item by item; `--from file.tar.gz` uses an offline bundle |
 | `omafleet compare` | Read-only table of every machine against the baseline (`--all` for matching rows too) |
 | `omafleet status` | How this machine differs, from the copy already on disk (no network) |

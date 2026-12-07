@@ -92,6 +92,7 @@ assert.strictEqual(M.terminalArgs("ssh", "a.b_c"), "ssh a.b_c")
 for (const bad of ["xps; rm -rf ~", "$(id)", "-oProxyCommand=x", "a b", "", undefined, "x".repeat(65)])
   assert.strictEqual(M.terminalArgs("push", bad), "", String(bad))
 assert.strictEqual(M.terminalArgs("importDry"), "import --dry-run")
+assert.strictEqual(M.terminalArgs("send"), "send")
 assert.deepStrictEqual(M.TABS, ["machines", "differences"])
 
 // Machine cards

@@ -104,5 +104,7 @@
   "diff.baseline": "Baseline from %1, captured %2",
   "diff.baselineNoDate": "Baseline from %1",
   "action.rebaseline": "Update baseline",
-  "action.refreshHint": "Fetch the fleet repo and check again"
+  "action.refreshHint": "Fetch the fleet repo and check again",
+  "action.send": "Set up a new machine",
+  "action.sendHint": "Send this setup to a new Omarchy machine in your tailnet"
 }

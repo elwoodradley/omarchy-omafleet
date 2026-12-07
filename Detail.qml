@@ -192,6 +192,13 @@ PanelKeyCatcher {
         anchors.verticalCenter: tabs.verticalCenter
         spacing: Style.space(4)
         Button {
+          text: root.t("action.send")
+          tooltipText: root.t("action.sendHint")
+          fontSize: Style.font.caption
+          visible: root.status.configured
+          onClicked: root.runRequested("send", "")
+        }
+        Button {
           text: root.t("action.doctor")
           fontSize: Style.font.caption
           onClicked: root.runRequested("doctor", "")

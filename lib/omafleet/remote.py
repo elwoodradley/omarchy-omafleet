@@ -109,6 +109,47 @@ def shell(target):
     return call(["ssh", "--", target])
 
 
+# ------------------------------------------------------------ a new machine
+#
+# `omafleet send` sets up a machine that has nothing but Omarchy and Tailscale.
+# It logs in the way you would by hand (your own identity, or Tailscale SSH),
+# never with the fleet key, and only to a device in your own tailnet.
+
+PLUGIN_ID = "io.github.elwoodradley.omafleet"
+PLUGIN_URL = "https://github.com/elwoodradley/omarchy-omafleet.git"
+PLUGIN_CLI = f".config/omarchy/plugins/{PLUGIN_ID}/bin/omafleet"
+INBOX = ".cache/omafleet/incoming.tar.gz"
+USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+
+
+def new_ssh(target, script, tty=False):
+    return (["ssh", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new"] + (["-t"] if tty else [])
+            + ["--", target, script])
+
+
+def new_run(target, script, tty=False):
+    """Run a fixed script on the new machine, attached to this terminal."""
+    return call(new_ssh(target, script, tty))
+
+
+def new_capture(target, script, timeout=30):
+    return run(new_ssh(target, script), timeout=timeout)
+
+
+def new_upload(target, bundle):
+    import subprocess
+    script = f"umask 077; mkdir -p {os.path.dirname(INBOX)} && cat > {INBOX}"
+    with open(bundle, "rb") as fh:
+        return subprocess.run(new_ssh(target, script), stdin=fh, env=util._env()).returncode
+
+
+def new_candidates(ts, known):
+    """Online Linux devices in this tailnet that are not fleet machines yet."""
+    taken = {k.lower() for k in known}
+    return [p for p in peers(ts) if p["online"] and p["os"].lower() == "linux" and p["dns"]
+            and p["host"].lower() not in taken and TARGET_RE.match(p["dns"])]
+
+
 # ----------------------------------------------------------------------- keys
 
 def ensure_key(machine):

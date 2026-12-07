@@ -12,7 +12,7 @@ var TABS = ["machines", "differences"]
 var SECTIONS = ["omarchy", "plugins", "packages.repo", "packages.aur", "dotfiles", "system", "services", "browser"]
 var MARKS = { ok: "✓", missing: "✗", different: "≠", blocked: "!", held: "…", na: "–", skipped: "–", unknown: "?" }
 var DRIFT = ["missing", "different", "blocked"]
-var ACTIONS = { "import": "import", importDry: "import --dry-run", baseline: "baseline", doctor: "doctor", init: "init", checkin: "checkin" }
+var ACTIONS = { "import": "import", importDry: "import --dry-run", baseline: "baseline", doctor: "doctor", init: "init", checkin: "checkin", send: "send" }
 // Actions on another machine; %s is replaced by its validated name.
 var MACHINE_ACTIONS = { push: "push %s", pushDry: "push %s --dry-run", ssh: "ssh %s", baselineOn: "baseline --on %s" }
 var NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/

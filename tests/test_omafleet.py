@@ -184,6 +184,18 @@ class Planning(unittest.TestCase):
         finally:
             capture.Local.plugins = orig
 
+    def test_send_only_offers_new_linux_devices_in_the_tailnet(self):
+        ts = {"Peer": {
+            "a": {"HostName": "framework", "DNSName": "framework.t.ts.net.", "TailscaleIPs": ["100.9.9.9"], "Online": True, "OS": "linux"},
+            "b": {"HostName": "phone", "DNSName": "phone.t.ts.net.", "TailscaleIPs": ["100.2.2.2"], "Online": True, "OS": "iOS"},
+            "c": {"HostName": "oldbox", "DNSName": "oldbox.t.ts.net.", "TailscaleIPs": ["100.3.3.3"], "Online": False, "OS": "linux"},
+            "d": {"HostName": "desk", "DNSName": "desk.t.ts.net.", "TailscaleIPs": ["100.4.4.4"], "Online": True, "OS": "linux"},
+            "e": {"HostName": "evil", "DNSName": "-oProxyCommand=x", "TailscaleIPs": [], "Online": True, "OS": "linux"}}}
+        self.assertEqual([p["host"] for p in remote.new_candidates(ts, ["desk", "xps"])], ["framework"])
+        self.assertEqual(remote.new_candidates(None, []), [])
+        self.assertEqual(remote.new_ssh("framework.t.ts.net", "true")[-3:], ["--", "framework.t.ts.net", "true"])
+        self.assertNotIn("-i", remote.new_ssh("framework.t.ts.net", "true"), "a new machine is never reached with the fleet key")
+
     def test_hardware_packages(self):
         for n in ("mesa", "vulkan-radeon", "lib32-vulkan-intel", "nvidia-open-dkms", "amd-ucode", "intel-ucode", "linux", "linux-lts-headers",
                   "linux-firmware-qcom", "sof-firmware", "xf86-video-amdgpu", "rocm-smi-lib", "limine", "lact"):

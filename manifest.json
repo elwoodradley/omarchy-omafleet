@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.elwoodradley.omafleet",
   "name": "omafleet",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "elwoodradley",
   "license": "MIT",
   "description": "Keep every Omarchy machine you own matched to one baseline: plugins, packages, dotfiles, system files, services and browser settings. Add-only by default, with a reviewed plan, backups and rollback.",

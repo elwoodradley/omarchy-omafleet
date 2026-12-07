@@ -20,7 +20,7 @@ MACHINE_FILE = CONFIG_DIR / "machine.toml"
 PLUGINS_DIR = HOME / ".config/omarchy/plugins"
 SHELL_JSON = HOME / ".config/omarchy/shell.json"
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 MAX_FILE_BYTES = 1024 * 1024
 MAX_ASSET_BYTES = 16 * 1024 * 1024   # theme images and the like
 MAX_THEME_BYTES = 64 * 1024 * 1024
