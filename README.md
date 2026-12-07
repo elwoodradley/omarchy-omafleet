@@ -70,16 +70,27 @@ Requirements, all shipped with Omarchy: `python3` (standard library only),
    ```bash
    omafleet send
    ```
-   It lists the new Linux devices in your tailnet, asks you to confirm the
-   one you mean, installs the plugin there, copies the baseline across and
-   runs the import. Omarchy's third-party plugin warning, the summary
-   (Apply / Let me choose / Cancel), the one question about config files that
-   already exist, and the `sudo` prompt all appear in that terminal.
+
+It finds the new machine in your tailnet, tells you what it is about to do, and
+after one confirmation runs four steps in that terminal:
+
+1. **Getting your setup ready:** captures this machine as it is right now.
+2. **Connecting:** installs the omafleet plugin on the new machine.
+3. **Sending your setup:** if your setup lives in a private GitHub repo and
+   `gh` is signed in here, the new machine gets its own key that can reach
+   that one repo and nothing else, so it can pull later changes. Otherwise
+   the setup is copied straight across.
+4. **Installing:** apps, plugins, bar, theme, font and config. Config files
+   the new machine already has are replaced with yours, with a backup of each.
+
+What you are asked along the way: the new machine's password for `sudo`, and
+Omarchy's own warning for each third-party plugin. If something fails or you
+stop it, run `omafleet send` again; it only does what is still missing.
 
 `omafleet send` only talks to a device that is online in your own tailnet, logs
 in as you (Tailscale SSH or your usual SSH access; `--user` if the login name
-differs), and sends nothing to any other service. Every file it replaces is
-backed up first; `omafleet rollback` on the new machine restores them.
+differs), and never uses or copies your own SSH keys. `omafleet rollback` on
+the new machine restores the files it replaced. `--no-link` skips the repo key.
 
 ### Without Tailscale
 

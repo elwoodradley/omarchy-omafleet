@@ -17,7 +17,7 @@ os.makedirs(os.environ["HOME"])
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
-from omafleet import apply, capture, facts, plan, remote, repo, util  # noqa: E402
+from omafleet import cli, apply, capture, facts, plan, remote, repo, util  # noqa: E402
 
 HOME = Path(os.environ["HOME"])
 
@@ -195,6 +195,24 @@ class Planning(unittest.TestCase):
         self.assertEqual(remote.new_candidates(None, []), [])
         self.assertEqual(remote.new_ssh("framework.t.ts.net", "true")[-3:], ["--", "framework.t.ts.net", "true"])
         self.assertNotIn("-i", remote.new_ssh("framework.t.ts.net", "true"), "a new machine is never reached with the fleet key")
+
+    def test_setting_up_a_new_machine_replaces_stock_config_without_asking(self):
+        results = [
+            {"key": "a", "section": "packages.repo", "name": "git", "status": "missing", "actionable": True, "item": {"kind": "pkg.repo"}},
+            {"key": "b", "section": "dotfiles", "name": "~/.bashrc", "status": "different", "actionable": True, "item": {"kind": "file"}},
+            {"key": "c", "section": "system", "name": "/etc/x", "status": "different", "actionable": True, "item": {"kind": "file", "sudo": True}},
+            {"key": "d", "section": "plugins", "name": "omarchy.clock", "status": "different", "actionable": True, "item": {"kind": "plugin"}},
+            {"key": "e", "section": "omarchy", "name": "theme", "status": "different", "actionable": True, "default": True, "item": {"kind": "omarchy.theme"}},
+        ]
+        picked = cli.choose(results, False, False, True)
+        self.assertEqual([r["key"] for r in picked], ["a", "b", "e"], "system files and plugin toggles are never taken without review")
+        self.assertTrue(results[1]["confirmed"])
+
+    def test_github_repo(self):
+        self.assertEqual(remote.github_repo("git@github.com:me/fleet.git"), "me/fleet")
+        self.assertEqual(remote.github_repo("https://github.com/me/fleet"), "me/fleet")
+        for bad in ("git@gitlab.com:me/fleet.git", "git@github.com:me/a/b.git", "git@github.com:-x/b.git", "", None, "/srv/fleet.git"):
+            self.assertEqual(remote.github_repo(bad), "", bad)
 
     def test_hardware_packages(self):
         for n in ("mesa", "vulkan-radeon", "lib32-vulkan-intel", "nvidia-open-dkms", "amd-ucode", "intel-ucode", "linux", "linux-lts-headers",

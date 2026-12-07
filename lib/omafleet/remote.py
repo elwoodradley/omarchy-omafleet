@@ -143,6 +143,42 @@ def new_upload(target, bundle):
         return subprocess.run(new_ssh(target, script), stdin=fh, env=util._env()).returncode
 
 
+REPO_KEY = ".ssh/omafleet_repo_ed25519"
+REPO_SSH = f"ssh -i ~/{REPO_KEY} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+GITHUB_RE = re.compile(r"^(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100}?)(?:\.git)?/?$")
+
+
+def github_repo(url):
+    """'owner/name' when the fleet remote is on GitHub, else ''."""
+    m = GITHUB_RE.match(url or "")
+    return f"{m.group(1)}/{m.group(2)}" if m else ""
+
+
+def gh_ready():
+    return util.have("gh") and run(["gh", "auth", "status"], timeout=20)[0] == 0
+
+
+def new_repo_key(target):
+    """Create (once) a key on the new machine that is only for the fleet repo. Returns its public line or ''."""
+    script = (f"mkdir -p -m 700 .ssh && {{ [ -f {REPO_KEY} ] || ssh-keygen -q -t ed25519 -N '' "
+              f"-C omafleet-repo -f {REPO_KEY}; }} && cat {REPO_KEY}.pub")
+    code, out, _ = new_capture(target, script)
+    line = out.strip().splitlines()[-1] if code == 0 and out.strip() else ""
+    return line if PUBKEY_RE.match(line) else ""
+
+
+def grant_repo_key(slug, pubkey, title):
+    """Add that key to the fleet repo, and nothing else, as a deploy key. True when it is in place."""
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".pub", delete=False) as fh:
+        fh.write(pubkey + "\n")
+    try:
+        code, _, err = run(["gh", "repo", "deploy-key", "add", fh.name, "-R", slug, "-t", title, "-w"], timeout=60)
+    finally:
+        os.unlink(fh.name)
+    return code == 0 or "already in use" in err
+
+
 def new_candidates(ts, known):
     """Online Linux devices in this tailnet that are not fleet machines yet."""
     taken = {k.lower() for k in known}
